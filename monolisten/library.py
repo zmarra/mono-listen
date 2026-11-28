@@ -155,6 +155,11 @@ def process_next() -> bool:
         else:
             slug = fetch(ep["source_url"], guid=ep["guid"])
         con.execute("UPDATE episodes SET slug=? WHERE id=?", (slug, ep["id"]))
+        if not ep["title"]:  # some video listings have no titles until downloaded
+            from .common import meta_path, read_json
+            m = read_json(meta_path(slug))
+            con.execute("UPDATE episodes SET title=?, description=? WHERE id=?",
+                        (m.get("episode_title", ""), m.get("episode_description", ""), ep["id"]))
         con.commit()
         transcribe(slug)
         classify(slug)

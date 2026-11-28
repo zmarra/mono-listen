@@ -11,7 +11,7 @@ import httpx
 import yt_dlp
 
 from .fetch import enclosure_of, strip_html
-from .youtube import is_single_video, is_youtube, video_site
+from .youtube import is_single_video, is_youtube, video_site, ydl_opts
 
 ITUNES = "https://itunes.apple.com/lookup"
 
@@ -58,21 +58,31 @@ def podcast_show(feed_url: str) -> Show:
 def youtube_show(url: str, limit: int = 15) -> Show:
     if "/@" in url and not url.rstrip("/").endswith(("/videos", "/streams")):
         url = url.rstrip("/") + "/videos"
-    with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True, "playlistend": limit}) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(url, extract_flat=True, playlistend=limit)) as ydl:
         info = ydl.extract_info(url, download=False)
     site = video_site(url)
-    eps = [Ep(guid=e["id"], kind=site,
-              source_url=(f"https://www.youtube.com/watch?v={e['id']}" if site == "youtube"
-                          else e.get("url") or e.get("webpage_url")),
-              title=e.get("title", ""))
-           for e in info.get("entries", []) if e and e.get("id")]
-    title = info.get("channel") or info.get("title") or url
+    eps = []
+    for e in (info.get("entries") or [])[:limit]:
+        if not e:
+            continue
+        link = e.get("url") or e.get("webpage_url") or ""
+        if site == "rumble":  # Rumble's flat entries have a URL but often no id
+            link = link.split("?")[0]
+            m = re.search(r"rumble\.com/(v[0-9a-z]+)", link)
+            guid = e.get("id") or (m.group(1) if m else link)
+        else:
+            guid = e.get("id")
+            link = f"https://www.youtube.com/watch?v={guid}"
+        if guid:
+            eps.append(Ep(guid=guid, kind=site, source_url=link, title=e.get("title") or ""))
+    title = (info.get("channel") or info.get("title") or info.get("uploader")
+             or re.sub(r"/(videos|streams)$", "", url.rstrip("/")).rsplit("/", 1)[-1])
     title = re.sub(r"\s*-\s*Videos$", "", title)
     return Show(site, url, title, (info.get("description") or "")[:2000], "", eps)
 
 
 def youtube_video(url: str) -> Ep:
-    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(url)) as ydl:
         info = ydl.extract_info(url, download=False)
     site = video_site(url)
     return Ep(guid=info["id"], kind=site,

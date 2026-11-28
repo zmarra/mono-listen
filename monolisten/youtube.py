@@ -16,6 +16,16 @@ SB_KIND = {"sponsor": "sponsor", "selfpromo": "self_promo", "interaction": "self
 VIDEO_HOSTS = {"youtube": ("youtube.com", "youtu.be"), "rumble": ("rumble.com",)}
 
 
+def ydl_opts(url: str, **opts) -> dict:
+    """yt-dlp options. Rumble blocks plain requests, so Rumble uses yt-dlp's
+    Chrome impersonation (curl_cffi)."""
+    opts.setdefault("quiet", True)
+    if video_site(url) == "rumble":
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+        opts["impersonate"] = ImpersonateTarget("chrome")
+    return opts
+
+
 def video_site(url: str):
     """'youtube', 'rumble', or None."""
     return next((k for k, hosts in VIDEO_HOSTS.items() if any(h in url for h in hosts)), None)
@@ -32,8 +42,7 @@ def _resolve_video(url: str, index: int) -> str:
         return url
     if "/@" in url and not url.rstrip("/").endswith(("/videos", "/streams")):
         url = url.rstrip("/") + "/videos"
-    with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True,
-                           "playlistend": index + 1}) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(url, extract_flat=True, playlistend=index + 1)) as ydl:
         info = ydl.extract_info(url, download=False)
     entries = [e for e in info.get("entries", []) if e]
     if len(entries) <= index:
@@ -49,7 +58,7 @@ def is_single_video(url: str) -> bool:
 
 def fetch_youtube(url: str, index: int = 0) -> str:
     video_url = _resolve_video(url, index)
-    with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
+    with yt_dlp.YoutubeDL(ydl_opts(video_url)) as ydl:
         info = ydl.extract_info(video_url, download=False)
     site = video_site(info.get("webpage_url", video_url)) or "youtube"
     slug = slugify(f"{'yt' if site == 'youtube' else site}-{info.get('channel') or info.get('uploader') or site}-{info.get('title', info['id'])}")
@@ -63,7 +72,7 @@ def fetch_youtube(url: str, index: int = 0) -> str:
             "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3",
                                 "preferredquality": "128"}],
         }
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with yt_dlp.YoutubeDL(ydl_opts(video_url, **opts)) as ydl:
             ydl.download([video_url])
     else:
         print(f"Already downloaded: {out.name}")
