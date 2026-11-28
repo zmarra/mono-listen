@@ -225,6 +225,11 @@ struct ShowDetail: View {
         List {
             if let show {
                 Section {
+                    if show.kind != "inbox" {
+                        Toggle("Auto-download new episodes", isOn: Binding(
+                            get: { show.auto_download ?? true },
+                            set: { v in Task { try? await API.showSettings(show.id, autoDownload: v); await store.refresh() } }))
+                    }
                     Toggle("Cut ads", isOn: Binding(
                         get: { show.cut_ads ?? true },
                         set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
@@ -258,6 +263,7 @@ struct ShowDetail: View {
                     Text(((show.cut_ads ?? true)
                           ? "Instructions tell the ad cutter what to keep or cut for this show. "
                           : "New episodes of this show download as they are, with ads. ")
+                         + ((show.auto_download ?? true) ? "" : "New episodes just appear under Not cut yet. ")
                          + "Every episode of the show is listed below; tap the button on one to get it. "
                          + "Swipe right on an episode and tap Keep to hold on to it.")
                 }

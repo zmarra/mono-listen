@@ -285,7 +285,7 @@ def api_library(token: str, request: Request):
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
                        "image": s["image"] or "", "instructions": s["instructions"] or "",
                        "cut_ads": bool(s["cut_ads"]), "keep_days": s["keep_days"],
-                       "unplayed_days": s["unplayed_days"],
+                       "unplayed_days": s["unplayed_days"], "auto_download": bool(s["auto_download"]),
                        "episodes": eps})
     return {"shows": shows, "network": network.status(), "settings": _settings(con)}
 
@@ -339,6 +339,8 @@ async def api_show_settings(token: str, show_id: int, request: Request):
         con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
     if "keep_days" in body:
         con.execute("UPDATE shows SET keep_days=? WHERE id=?", (int(body["keep_days"]), show_id))
+    if "auto_download" in body:
+        con.execute("UPDATE shows SET auto_download=? WHERE id=?", (int(bool(body["auto_download"])), show_id))
     if "unplayed_days" in body:
         con.execute("UPDATE shows SET unplayed_days=? WHERE id=?", (int(body["unplayed_days"]), show_id))
     con.commit()

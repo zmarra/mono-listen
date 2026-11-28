@@ -145,7 +145,8 @@ def poll(force: bool = False) -> int:
         try:
             show = (sources.youtube_show(s["url"]) if s["kind"] in ("youtube", "rumble")
                     else sources.podcast_show(s["url"]))
-            n = _insert_eps(con, s["id"], show.episodes, lambda i: "new")
+            auto = s["auto_download"] if s["auto_download"] is not None else 1
+            n = _insert_eps(con, s["id"], show.episodes, lambda i: "new" if auto else "skipped")
             total += n
             if n:
                 log.info("%s: %d new episode(s)", s["title"], n)
