@@ -12,6 +12,7 @@ from pathlib import Path
 import feedparser
 import httpx
 
+from . import network
 from .common import RAW, meta_path, slugify, write_json
 from .youtube import fetch_youtube, is_youtube
 
@@ -27,12 +28,15 @@ def enclosure_of(entry):
 
 
 def download(url: str, out: Path) -> None:
+    network.require()
     tmp = out.with_suffix(out.suffix + ".part")
     with httpx.stream("GET", url, follow_redirects=True, timeout=60, headers=UA) as r:
         r.raise_for_status()
         with tmp.open("wb") as f:
-            for chunk in r.iter_bytes(1 << 16):
+            for i, chunk in enumerate(r.iter_bytes(1 << 16)):
                 f.write(chunk)
+                if i % 64 == 0:  # every ~4 MB, stop if we moved onto a hotspot
+                    network.require()
     tmp.rename(out)
 
 

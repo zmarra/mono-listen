@@ -48,17 +48,19 @@ def cut(slug: str, min_conf=0.8, kinds=DEFAULT_KINDS) -> str:
         chain = ",".join([f"atrim=start={a:.3f}:end={b:.3f}", "asetpts=PTS-STARTPTS", *fades])
         parts.append(f"[0:a]{chain}[k{i}]")
     graph = ";".join(parts) + ";" + "".join(f"[k{i}]" for i in range(len(keeps))) \
-        + f"concat=n={len(keeps)}:v=0:a=1[out]"
+        + f"concat=n={len(keeps)}:v=0:a=1[c];[c]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[out]"
 
     meta = read_json(meta_path(slug))
-    subprocess.run([
+    proc = subprocess.run([
         "ffmpeg", "-y", "-v", "error", "-i", str(src), "-filter_complex", graph,
         "-map", "[out]", "-c:a", "libmp3lame", "-b:a", "128k",
         "-metadata", f"title={meta['episode_title']} (ad-free)",
         "-metadata", f"artist={meta['show_title']}",
         "-metadata", f"album={meta['show_title']}",
         str(out),
-    ], check=True)
+    ], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"ffmpeg failed: {proc.stderr.strip()[-800:]}")
     new = duration(out)
     print(f"Wrote {out}\n{total/60:.1f} min -> {new/60:.1f} min "
           f"({(total-new)/60:.1f} min removed in {len(cuts)} cuts)")

@@ -10,6 +10,7 @@ final class Store: ObservableObject {
     @Published var loading = false
     @Published var progress: [Int: Double] = [:]   // episode id -> 0...1 while downloading
     @Published var local: Set<Int> = []
+    @Published var macPaused: String?   // why the Mac isn't downloading (hotspot), if it isn't
 
     static let folder: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -53,7 +54,9 @@ final class Store: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            shows = try await API.library().shows
+            let lib = try await API.library()
+            shows = lib.shows
+            macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
             error = nil
         } catch {
             self.error = "Can't reach your Mac. Is it awake, with Tailscale on? (\(error.localizedDescription))"
@@ -103,7 +106,10 @@ final class Store: ObservableObject {
         progress[id] = 0
         Task {
             do {
-                let (tmp, resp) = try await URLSession.shared.download(from: url)
+                let cfg = URLSessionConfiguration.default
+                cfg.allowsExpensiveNetworkAccess = false
+                cfg.allowsConstrainedNetworkAccess = false
+                let (tmp, resp) = try await URLSession(configuration: cfg).download(from: url)
                 try API.check(resp, Data())
                 downloadFinished(id: id, tempFile: tmp)
             } catch {
@@ -141,6 +147,9 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
         let cfg = URLSessionConfiguration.background(withIdentifier: "com.zmarra.monolisten.downloads")
         cfg.sessionSendsLaunchEvents = true
         cfg.isDiscretionary = false
+        // Episodes only download on Wi-Fi, never over cellular or a hotspot.
+        cfg.allowsExpensiveNetworkAccess = false
+        cfg.allowsConstrainedNetworkAccess = false
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 

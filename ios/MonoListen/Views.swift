@@ -34,6 +34,10 @@ struct UpNextView: View {
             if let err = store.error {
                 Text(err).font(.footnote).foregroundStyle(.red)
             }
+            if let why = store.macPaused {
+                Label("Mac paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
             if store.upNext.isEmpty && store.error == nil {
                 Text(store.loading ? "Loading..." : "Nothing new. New episodes appear here once your Mac has cut the ads.")
                     .foregroundStyle(.secondary)
@@ -100,7 +104,7 @@ struct EpisodeRow: View {
         if let p = store.progress[episode.id] {
             ProgressView(value: p).frame(maxWidth: 160)
         } else if !store.local.contains(episode.id) {
-            Text("Not downloaded yet").font(.caption2).foregroundStyle(.orange)
+            Text("Not downloaded yet (downloads on Wi-Fi)").font(.caption2).foregroundStyle(.orange)
         }
     }
 }
@@ -141,7 +145,7 @@ struct ShowsView: View {
                         Artwork(url: URL(string: show.image), size: 44)
                         VStack(alignment: .leading) {
                             Text(show.title).font(.headline)
-                            Text(show.kind == "youtube" ? "YouTube" : show.kind == "inbox" ? "Single episodes you added" : "Podcast")
+                            Text(["youtube": "YouTube", "rumble": "Rumble", "inbox": "Single episodes you added"][show.kind] ?? "Podcast")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -256,12 +260,12 @@ struct AddView: View {
     var body: some View {
         Form {
             Section {
-                TextField("YouTube video or podcast episode link", text: $link)
+                TextField("YouTube, Rumble or podcast episode link", text: $link)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                 Button("Paste from clipboard") { link = UIPasteboard.general.string ?? "" }
                 Button("Add") { add() }.disabled(link.isEmpty || busy)
             } footer: {
-                Text("Single episodes go into \"Mono-Listen One-offs\". You can also use the Share button in YouTube or Apple Podcasts and pick Mono-Listen.")
+                Text("Single episodes go into \"Mono-Listen One-offs\". You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick Mono-Listen. Episodes download to your phone on Wi-Fi only.")
             }
             if busy { ProgressView() }
             if let message { Text(message) }

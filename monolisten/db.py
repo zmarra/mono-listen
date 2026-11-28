@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS shows (
     created_at TEXT,
     last_checked TEXT
 );
+CREATE TABLE IF NOT EXISTS pending_links (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL,
+    mode TEXT NOT NULL,              -- oneoff | subscribe
+    created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS episodes (
     id INTEGER PRIMARY KEY,
     show_id INTEGER NOT NULL REFERENCES shows(id),

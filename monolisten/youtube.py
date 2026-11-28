@@ -6,19 +6,29 @@ A URL can be a single video or a channel/playlist (then --index picks the video,
 import httpx
 import yt_dlp
 
+from . import network
 from .common import ADS, RAW, meta_path, slugify, write_json
 
 SB_API = "https://sponsor.ajay.app/api/skipSegments"
 SB_KIND = {"sponsor": "sponsor", "selfpromo": "self_promo", "interaction": "self_promo"}
 
 
+VIDEO_HOSTS = {"youtube": ("youtube.com", "youtu.be"), "rumble": ("rumble.com",)}
+
+
+def video_site(url: str):
+    """'youtube', 'rumble', or None."""
+    return next((k for k, hosts in VIDEO_HOSTS.items() if any(h in url for h in hosts)), None)
+
+
 def is_youtube(url: str) -> bool:
-    return any(h in url for h in ("youtube.com", "youtu.be"))
+    """Any supported video site (YouTube or Rumble)."""
+    return video_site(url) is not None
 
 
 def _resolve_video(url: str, index: int) -> str:
     """Turn a channel or playlist URL into one video URL."""
-    if "watch?v=" in url or "youtu.be/" in url or "/shorts/" in url:
+    if is_single_video(url):
         return url
     if "/@" in url and not url.rstrip("/").endswith(("/videos", "/streams")):
         url = url.rstrip("/") + "/videos"
@@ -31,13 +41,21 @@ def _resolve_video(url: str, index: int) -> str:
     return entries[index]["url"]
 
 
+def is_single_video(url: str) -> bool:
+    if video_site(url) == "rumble":
+        return "rumble.com/v" in url or "/embed/" in url
+    return "watch?v=" in url or "youtu.be/" in url or "/shorts/" in url
+
+
 def fetch_youtube(url: str, index: int = 0) -> str:
     video_url = _resolve_video(url, index)
     with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
         info = ydl.extract_info(video_url, download=False)
-    slug = slugify(f"yt-{info.get('channel', 'youtube')}-{info.get('title', info['id'])}")
+    site = video_site(info.get("webpage_url", video_url)) or "youtube"
+    slug = slugify(f"{'yt' if site == 'youtube' else site}-{info.get('channel') or info.get('uploader') or site}-{info.get('title', info['id'])}")
     out = RAW / f"{slug}.mp3"
     if not out.exists():
+        network.require()
         print(f"Downloading audio: {info.get('title')} ...")
         opts = {
             "quiet": True, "noprogress": True, "format": "bestaudio/best",
@@ -52,7 +70,7 @@ def fetch_youtube(url: str, index: int = 0) -> str:
 
     write_json(meta_path(slug), {
         "slug": slug,
-        "source": "youtube",
+        "source": site,
         "video_id": info["id"],
         "show_title": info.get("channel", ""),
         "show_description": "",
@@ -64,7 +82,8 @@ def fetch_youtube(url: str, index: int = 0) -> str:
         "audio_file": out.name,
         "feed_url": url,
     })
-    fetch_sponsorblock(slug, info["id"])
+    if site == "youtube":  # SponsorBlock only covers YouTube
+        fetch_sponsorblock(slug, info["id"])
     return slug
 
 

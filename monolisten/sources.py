@@ -11,7 +11,7 @@ import httpx
 import yt_dlp
 
 from .fetch import enclosure_of, strip_html
-from .youtube import is_youtube
+from .youtube import is_single_video, is_youtube, video_site
 
 ITUNES = "https://itunes.apple.com/lookup"
 
@@ -60,20 +60,24 @@ def youtube_show(url: str, limit: int = 15) -> Show:
         url = url.rstrip("/") + "/videos"
     with yt_dlp.YoutubeDL({"quiet": True, "extract_flat": True, "playlistend": limit}) as ydl:
         info = ydl.extract_info(url, download=False)
-    eps = [Ep(guid=e["id"], kind="youtube", source_url=f"https://www.youtube.com/watch?v={e['id']}",
+    site = video_site(url)
+    eps = [Ep(guid=e["id"], kind=site,
+              source_url=(f"https://www.youtube.com/watch?v={e['id']}" if site == "youtube"
+                          else e.get("url") or e.get("webpage_url")),
               title=e.get("title", ""))
            for e in info.get("entries", []) if e and e.get("id")]
     title = info.get("channel") or info.get("title") or url
     title = re.sub(r"\s*-\s*Videos$", "", title)
-    return Show("youtube", url, title, (info.get("description") or "")[:2000], "", eps)
+    return Show(site, url, title, (info.get("description") or "")[:2000], "", eps)
 
 
 def youtube_video(url: str) -> Ep:
     with yt_dlp.YoutubeDL({"quiet": True}) as ydl:
         info = ydl.extract_info(url, download=False)
-    return Ep(guid=info["id"], kind="youtube",
-              source_url=f"https://www.youtube.com/watch?v={info['id']}",
-              title=f"{info.get('channel', '')}: {info.get('title', '')}",
+    site = video_site(url)
+    return Ep(guid=info["id"], kind=site,
+              source_url=info.get("webpage_url") or url,
+              title=f"{info.get('channel') or info.get('uploader') or ''}: {info.get('title', '')}",
               description=(info.get("description") or "")[:4000],
               published=info.get("upload_date", ""), image=info.get("thumbnail", ""))
 
@@ -114,4 +118,5 @@ def search_podcasts(term: str, limit: int = 10) -> list:
 
 
 def is_youtube_video(url: str) -> bool:
-    return is_youtube(url) and ("watch?v=" in url or "youtu.be/" in url or "/shorts/" in url)
+    """A single video on any supported video site."""
+    return is_youtube(url) and is_single_video(url)

@@ -20,7 +20,7 @@ from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from feedgen.feed import FeedGenerator
 
-from . import library, sources
+from . import library, network, sources
 from .common import CLEAN, DATA_DIR, PROJECT_DIR
 from .db import connect, now
 
@@ -55,6 +55,7 @@ def worker(stop: threading.Event) -> None:
     last_cleanup = 0.0
     while not stop.is_set():
         try:
+            library.resolve_pending()
             library.poll()
             while not stop.is_set() and library.process_next():
                 pass
@@ -165,10 +166,15 @@ async def add(token: str, request: Request):
     if not url:
         raise HTTPException(400, "No url given")
     try:
-        r = library.add_one_off(url.strip())
+        if network.allowed():
+            r = library.add_one_off(url.strip())
+        else:
+            r = library.save_for_later(url.strip(), "oneoff")
     except Exception as e:
         return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
-    msg = "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen"
+    msg = ("Saved. Your Mac is on a hotspot, so it'll process this once it's back on Wi-Fi"
+           if r.get("saved_for_wifi") else
+           "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen")
     return Response(f"{msg}: {r['title']}", media_type="text/plain")
 
 
@@ -255,7 +261,7 @@ def api_library(token: str, request: Request):
             })
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
                        "image": s["image"] or "", "episodes": eps})
-    return {"shows": shows}
+    return {"shows": shows, "network": network.status()}
 
 
 @app.post("/{token}/api/episodes/{ep_id}/{action}")
@@ -269,6 +275,8 @@ async def api_subscribe(token: str, request: Request):
     check(token)
     url = (await request.json()).get("url", "")
     try:
+        if not network.allowed():
+            return library.save_for_later(url.strip(), "subscribe")
         return library.subscribe(url.strip())
     except Exception as e:
         raise HTTPException(400, str(e))
@@ -314,6 +322,7 @@ def home(token: str, request: Request):
 .feed{{font-size:12px;word-break:break-all;color:#666}}.inl{{display:inline}}
 input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
 <h1>Mono-Listen</h1>
+{"" if network.allowed() else f"<p style='color:#b60'><b>Paused:</b> {e(network.status()['reason'])}. Nothing downloads until the Mac is back on regular Wi-Fi.</p>"}
 <form method=post action='{base}/subscribe'>
   <input type=text name=url placeholder="Podcast RSS, Apple Podcasts or YouTube channel link">
   <button>Subscribe</button></form>

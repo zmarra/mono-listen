@@ -1,6 +1,11 @@
 import Foundation
 
-struct Library: Decodable { let shows: [Show] }
+struct Library: Decodable {
+    let shows: [Show]
+    let network: NetworkState?
+}
+
+struct NetworkState: Decodable { let ok: Bool; let reason: String }
 
 struct Show: Decodable, Identifiable, Hashable {
     let id: Int

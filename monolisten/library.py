@@ -4,7 +4,7 @@ import os
 import subprocess
 from datetime import datetime, timedelta, timezone
 
-from . import sources
+from . import network, sources
 from .classify import classify
 from .common import ADS, CLEAN, RAW, audio_path, slugify
 from .cut import cut, duration
@@ -94,7 +94,30 @@ def add_one_off(url: str) -> dict:
     return {"title": ep.title, "queued": True}
 
 
+def save_for_later(url: str, mode: str) -> dict:
+    """On a hotspot: remember the link and resolve it once back on Wi-Fi."""
+    con = connect()
+    con.execute("INSERT INTO pending_links (url, mode, created_at) VALUES (?,?,?)", (url, mode, now()))
+    con.commit()
+    return {"title": url, "saved_for_wifi": True}
+
+
+def resolve_pending() -> None:
+    con = connect()
+    for row in con.execute("SELECT * FROM pending_links ORDER BY id").fetchall():
+        if not network.allowed():
+            return
+        try:
+            (subscribe if row["mode"] == "subscribe" else add_one_off)(row["url"])
+        except Exception as e:
+            log.warning("Saved link %s failed: %s", row["url"], e)
+        con.execute("DELETE FROM pending_links WHERE id=?", (row["id"],))
+        con.commit()
+
+
 def poll(force: bool = False) -> int:
+    if not network.allowed():
+        return 0
     con = connect()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=POLL_MINUTES)).isoformat()
     shows = con.execute("SELECT * FROM shows WHERE kind!='inbox' AND subscribed=1").fetchall()
@@ -103,7 +126,7 @@ def poll(force: bool = False) -> int:
         if not force and s["last_checked"] and s["last_checked"] > cutoff:
             continue
         try:
-            show = (sources.youtube_show(s["url"]) if s["kind"] == "youtube"
+            show = (sources.youtube_show(s["url"]) if s["kind"] in ("youtube", "rumble")
                     else sources.podcast_show(s["url"]))
             n = _insert_eps(con, s["id"], show.episodes, lambda i: "new")
             total += n
@@ -120,14 +143,14 @@ def process_next() -> bool:
     """Process the oldest queued episode. Returns False if the queue is empty."""
     con = connect()
     ep = con.execute("SELECT * FROM episodes WHERE status='new' ORDER BY id LIMIT 1").fetchone()
-    if not ep:
+    if not ep or not network.allowed():
         return False
     con.execute("UPDATE episodes SET status='processing', error=NULL WHERE id=?", (ep["id"],))
     con.commit()
     log.info("Processing: %s", ep["title"])
     awake = subprocess.Popen(["caffeinate", "-i"])  # don't idle-sleep mid-episode
     try:
-        if ep["kind"] == "youtube":
+        if ep["kind"] in ("youtube", "rumble"):
             slug = fetch_youtube(ep["source_url"])
         else:
             slug = fetch(ep["source_url"], guid=ep["guid"])
@@ -146,6 +169,9 @@ def process_next() -> bool:
             "removed_seconds=?, processed_at=? WHERE id=?",
             (os.path.basename(out), duration(out), os.path.getsize(out), removed, now(), ep["id"]))
         log.info("Done: %s (%.1f min of ads removed)", ep["title"], removed / 60)
+    except network.MeteredNetwork as e:
+        log.info("Paused %s: %s", ep["title"], e)
+        con.execute("UPDATE episodes SET status='new' WHERE id=?", (ep["id"],))
     except Exception as e:
         log.exception("Failed: %s", ep["title"])
         con.execute("UPDATE episodes SET status='failed', error=? WHERE id=?",
