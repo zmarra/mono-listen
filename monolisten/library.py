@@ -9,7 +9,7 @@ from . import network, sources
 from .classify import classify
 from .common import ADS, CLEAN, RAW, audio_path, slugify
 from .cut import cut, duration
-from .db import connect, get_setting, inbox_id, now
+from .db import connect, get_setting, inbox_id, month_spend, now, setting
 from .fetch import fetch
 from .plan import cut_plan
 from .transcribe import transcribe
@@ -122,10 +122,20 @@ def resolve_pending() -> None:
         con.commit()
 
 
+def over_budget(con) -> bool:
+    try:
+        return month_spend(con) >= float(setting(con, "monthly_budget"))
+    except ValueError:
+        return False
+
+
 def poll(force: bool = False) -> int:
     if not network.allowed():
         return 0
     con = connect()
+    if not over_budget(con):  # new month or a higher budget: let waiting episodes through
+        con.execute("UPDATE episodes SET status='new' WHERE status='budget'")
+        con.commit()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=POLL_MINUTES)).isoformat()
     shows = con.execute("SELECT * FROM shows WHERE kind!='inbox' AND subscribed=1").fetchall()
     total = 0
@@ -201,21 +211,31 @@ def process_next() -> bool:
             con.execute("UPDATE episodes SET title=?, description=? WHERE id=?",
                         (m.get("episode_title", ""), m.get("episode_description", ""), ep["id"]))
         con.commit()
-        if wants_cut(con, ep):
+        cutting = wants_cut(con, ep)
+        if cutting and over_budget(con):
+            if setting(con, "budget_action") == "wait":
+                log.info("Budget used up; %s waits until next month or a higher budget", ep["title"])
+                con.execute("UPDATE episodes SET status='budget' WHERE id=?", (ep["id"],))
+                con.commit()
+                return True
+            cutting = False  # "uncut": download with ads rather than wait
+        if cutting:
             transcribe(slug)
-            classify(slug, instructions=instructions_for(con, ep["show_id"], ep))
+            cost = classify(slug, instructions=instructions_for(con, ep["show_id"], ep))
+            if cost:
+                con.execute("INSERT INTO usage (at, episode_id, cost) VALUES (?,?,?)", (now(), ep["id"], cost))
             out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
             cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
             removed = sum(c["end"] - c["start"] for c in cuts)
-        else:  # "Don't cut ads": serve the original audio, no Whisper or Claude
+        if not cutting:  # "Don't cut ads" (or budget used up): original audio, no Whisper or Claude
             out, removed = as_is(slug), 0.0
         raw = audio_path(slug)
         if raw.exists():
             raw.unlink()  # the clean copy is all we need; transcript and ads json are kept
         con.execute(
             "UPDATE episodes SET status='done', clean_file=?, duration=?, size=?, "
-            "removed_seconds=?, processed_at=? WHERE id=?",
-            (os.path.basename(out), duration(out), os.path.getsize(out), removed, now(), ep["id"]))
+            "removed_seconds=?, processed_at=?, available_at=? WHERE id=?",
+            (os.path.basename(out), duration(out), os.path.getsize(out), removed, now(), now(), ep["id"]))
         log.info("Done: %s (%.1f min of ads removed)", ep["title"], removed / 60)
     except network.MeteredNetwork as e:
         log.info("Paused %s: %s", ep["title"], e)
@@ -231,36 +251,72 @@ def process_next() -> bool:
 
 
 def delete_episode(con, ep) -> None:
+    """Removed by you: hide it and delete its audio."""
     if ep["clean_file"]:
         (CLEAN / ep["clean_file"]).unlink(missing_ok=True)
     con.execute("UPDATE episodes SET status='deleted' WHERE id=?", (ep["id"],))
 
 
-def cleanup() -> int:
-    """Delete finished or old episodes, following each show's "Keep downloads" setting.
+def on_mac(ep) -> bool:
+    return bool(ep["clean_file"]) and (CLEAN / ep["clean_file"]).exists()
 
-    keep_days per show: days to keep an episode after you finish it (0 = right away),
-    or -1 to keep everything until you delete it. Unfinished episodes go after 30 days
-    unless the show keeps everything. An episode marked Keep is never deleted.
+
+def _days_ago(n: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(days=n)).isoformat()
+
+
+def phone_wanted(ep, show) -> bool:
+    """Should this episode be on the phone right now?
+
+    Per show: unplayed_days (how long an unplayed episode stays; -1 = forever) and
+    keep_days (how long after you finish it; 0 = right away, -1 = forever).
+    An episode marked Keep always stays.
+    """
+    if ep["status"] != "done" or not on_mac(ep):
+        return False
+    if ep["keep"]:
+        return True
+    if ep["played_at"]:
+        kd = show["keep_days"] if show["keep_days"] is not None else 0
+        return kd < 0 or ep["played_at"] > _days_ago(kd)
+    ud = show["unplayed_days"] if show["unplayed_days"] is not None else 30
+    since = ep["available_at"] or ep["processed_at"] or ""
+    return ud < 0 or since > _days_ago(ud)
+
+
+def make_available(con, ep) -> str:
+    """Re-download a finished or expired episode: straight away if the Mac still has the
+    audio, otherwise fetch and cut it again (cached transcript and ad ranges make that free
+    unless the instructions changed). Returns "ready" or "recut"."""
+    con.execute("UPDATE episodes SET played_at=NULL, available_at=? WHERE id=?", (now(), ep["id"]))
+    if on_mac(ep):
+        con.commit()
+        return "ready"
+    con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (ep["id"],))
+    con.commit()
+    return "recut"
+
+
+def cleanup() -> int:
+    """Free space on the Mac. An episode's audio is deleted once the phone no longer
+    wants it and it has been unwanted for mac_keep_days (Settings). Transcripts and ad
+    ranges are tiny and kept, so a re-download later costs no Claude credit.
     """
     con = connect()
-    t = datetime.now(timezone.utc)
-    old = (t - timedelta(days=KEEP_DAYS)).isoformat()
-    rows = con.execute(
-        "SELECT e.*, COALESCE(s.keep_days, 0) AS show_keep FROM episodes e "
-        "JOIN shows s ON s.id = e.show_id WHERE e.status='done' AND e.keep=0").fetchall()
+    try:
+        mac_days = int(setting(con, "mac_keep_days"))
+    except ValueError:
+        mac_days = 14
+    shows = {s["id"]: s for s in con.execute("SELECT * FROM shows")}
     n = 0
-    for ep in rows:
-        days = ep["show_keep"]
-        if days < 0:
+    for ep in con.execute("SELECT * FROM episodes WHERE status='done' AND clean_file IS NOT NULL"):
+        if not on_mac(ep) or ep["keep"] or phone_wanted(ep, shows[ep["show_id"]]):
             continue
-        finished = ep["played_at"] and ep["played_at"] <= (t - timedelta(days=days)).isoformat()
-        stale = (ep["processed_at"] or "") < old and not ep["played_at"]
-        if finished or stale:
-            delete_episode(con, ep)
-            log.info("Deleted: %s", ep["title"])
+        last_needed = max(ep["played_at"] or "", ep["available_at"] or "", ep["processed_at"] or "")
+        if last_needed < _days_ago(mac_days):
+            (CLEAN / ep["clean_file"]).unlink(missing_ok=True)
+            log.info("Freed Mac space: %s", ep["title"])
             n += 1
-    con.commit()
     for p in RAW.glob("*.part"):  # interrupted downloads
         p.unlink(missing_ok=True)
     return n

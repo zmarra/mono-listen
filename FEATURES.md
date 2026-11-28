@@ -31,3 +31,9 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] "Cut ads" switch per show and per added link (off = original audio)
 - [x] Bigger Add button; keyboard hides on Add, Return, scrolling or tapping outside
 - [x] Keep downloads setting per show (until finished, 1 day, 1 week or 30 days after finishing, or until deleted), plus Keep per episode
+- [x] Episode file sizes and total space used on the phone
+- [x] Per show: how long to keep finished episodes and when to remove unplayed ones
+- [x] History of removed episodes with Download again (re-cuts for free if the Mac already deleted the audio)
+- [x] Mac storage cleanup (keeps audio 1 day to 30 days after the phone is done with it)
+- [x] Monthly Claude budget (default $2) with spend tracking; episodes wait or download with ads when it runs out
+- [x] Dark mode follows the iPhone setting

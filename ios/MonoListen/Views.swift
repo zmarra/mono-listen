@@ -119,6 +119,34 @@ struct EpisodeRow: View {
     }
 }
 
+/// A finished or expired episode that's no longer on the phone.
+struct HistoryRow: View {
+    @EnvironmentObject var store: Store
+    let episode: Episode
+    @State private var asked = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(episode.title).font(.subheadline).lineLimit(2)
+                Text([minutes(episode.duration), episode.played ? "Played" : "Not played"]
+                        .filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button {
+                asked = true
+                Task { await store.redownload(episode) }
+            } label: {
+                Image(systemName: asked ? "checkmark.circle" : "arrow.down.circle").font(.title2)
+            }
+            .buttonStyle(.borderless)
+            .disabled(asked)
+            .accessibilityLabel((episode.on_mac ?? false) ? "Download again" : "Cut again and download")
+        }
+    }
+}
+
 struct QueueRow: View {
     @EnvironmentObject var store: Store
     let show: Show
@@ -130,6 +158,9 @@ struct QueueRow: View {
             Text(episode.title).font(.subheadline).lineLimit(2)
             switch episode.status {
             case "processing": Label("Cutting ads now", systemImage: "scissors").font(.caption)
+            case "budget":
+                Label("Waiting: this month's Claude budget is used up", systemImage: "dollarsign.circle")
+                    .font(.caption).foregroundStyle(.orange)
             case "failed":
                 HStack {
                     Label("Failed", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
@@ -169,7 +200,14 @@ struct ShowsView: View {
         }
         .navigationTitle("Shows")
         .navigationDestination(for: Show.self) { show in ShowDetail(showID: show.id) }
-        .toolbar { Button { subscribing = true } label: { Image(systemName: "plus") } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { subscribing = true } label: { Image(systemName: "plus") }
+            }
+        }
         .sheet(isPresented: $subscribing) { SubscribeView() }
         .refreshable { await store.refresh() }
     }
@@ -187,14 +225,24 @@ struct ShowDetail: View {
                     Toggle("Cut ads", isOn: Binding(
                         get: { show.cut_ads ?? true },
                         set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
-                    Picker("Keep downloads", selection: Binding(
+                    Picker("After I finish", selection: Binding(
                         get: { show.keep_days ?? 0 },
                         set: { v in Task { try? await API.showSettings(show.id, keepDays: v); await store.refresh() } })) {
-                        Text("Until I finish it").tag(0)
-                        Text("1 day after I finish").tag(1)
-                        Text("1 week after I finish").tag(7)
-                        Text("30 days after I finish").tag(30)
-                        Text("Until I delete it").tag(-1)
+                        Text("Remove right away").tag(0)
+                        Text("Keep 1 day").tag(1)
+                        Text("Keep 1 week").tag(7)
+                        Text("Keep 30 days").tag(30)
+                        Text("Keep until I delete").tag(-1)
+                    }
+                    Picker("If I don't play it", selection: Binding(
+                        get: { show.unplayed_days ?? 30 },
+                        set: { v in Task { try? await API.showSettings(show.id, unplayedDays: v); await store.refresh() } })) {
+                        Text("Remove after 3 days").tag(3)
+                        Text("Remove after 1 week").tag(7)
+                        Text("Remove after 2 weeks").tag(14)
+                        Text("Remove after 30 days").tag(30)
+                        Text("Remove after 90 days").tag(90)
+                        Text("Never remove").tag(-1)
                     }
                     NavigationLink {
                         InstructionsView(show: show)
@@ -207,14 +255,21 @@ struct ShowDetail: View {
                     Text(((show.cut_ads ?? true)
                           ? "Instructions tell the ad cutter what to keep or cut for this show. "
                           : "New episodes of this show download as they are, with ads. ")
-                         + ((show.keep_days ?? 0) < 0 ? "" : "Unplayed episodes are removed after 30 days. ")
+                         + "Removed episodes stay listed below, so you can download them again. "
                          + "Swipe right on an episode and tap Keep to hold on to it.")
                 }
-                ForEach(show.episodes) { ep in
+                let current = show.episodes.filter { $0.status != "done" || ($0.phone_wanted ?? true) }
+                let history = show.episodes.filter { $0.status == "done" && !($0.phone_wanted ?? true) }
+                ForEach(current) { ep in
                     if ep.status == "done" {
                         EpisodeRow(show: show, episode: ep)
-                    } else if ep.status != "done" {
+                    } else {
                         QueueRow(show: show, episode: ep)
+                    }
+                }
+                if !history.isEmpty {
+                    Section("History") {
+                        ForEach(history) { ep in HistoryRow(episode: ep) }
                     }
                 }
             }
@@ -427,6 +482,81 @@ struct InstructionsView: View {
         .onAppear { text = show.instructions ?? "" }
     }
 }
+
+// MARK: - Settings
+
+struct SettingsView: View {
+    @EnvironmentObject var store: Store
+    @State private var budget: Double = 2
+    @State private var action = "wait"
+    @State private var macDays = 14
+    @State private var loaded = false
+
+    var body: some View {
+        Form {
+            if let s = store.settings {
+                Section {
+                    Stepper(value: $budget, in: 0...50, step: 0.5) {
+                        LabeledContent("Monthly budget", value: dollars(budget))
+                    }
+                    LabeledContent("Used this month", value: dollars(s.spent_this_month))
+                    LabeledContent("Used in total", value: dollars(s.spent_total))
+                    Picker("When it runs out", selection: $action) {
+                        Text("Wait for next month").tag("wait")
+                        Text("Download with ads").tag("uncut")
+                    }
+                    if s.waiting_for_budget > 0 {
+                        Text("\(s.waiting_for_budget) episode(s) waiting for budget.")
+                            .font(.footnote).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Claude ad detection")
+                } footer: {
+                    Text("Each episode costs well under a cent with Haiku. For a hard limit too, set a monthly spend limit at console.anthropic.com under Settings, then Limits.")
+                }
+                Section {
+                    Picker("Keep audio on the Mac", selection: $macDays) {
+                        Text("1 day after the phone is done").tag(1)
+                        Text("1 week after").tag(7)
+                        Text("2 weeks after").tag(14)
+                        Text("30 days after").tag(30)
+                    }
+                    LabeledContent("Using on the Mac", value: bytes(s.mac_storage_bytes))
+                } header: {
+                    Text("Mac storage")
+                } footer: {
+                    Text("Transcripts are kept, so bringing an episode back later costs nothing extra unless you changed its instructions.")
+                }
+            } else {
+                Text("Can't reach your Mac.")
+            }
+        }
+        .navigationTitle("Settings")
+        .onAppear { load() }
+        .onChange(of: store.settings) { _, _ in load() }
+        .onChange(of: budget) { _, v in save(["monthly_budget": v]) }
+        .onChange(of: action) { _, v in save(["budget_action": v]) }
+        .onChange(of: macDays) { _, v in save(["mac_keep_days": v]) }
+    }
+
+    func load() {
+        guard !loaded, let s = store.settings else { return }
+        budget = s.monthly_budget
+        action = s.budget_action
+        macDays = s.mac_keep_days
+        loaded = true
+    }
+
+    func save(_ body: [String: Any]) {
+        guard loaded else { return }
+        Task {
+            try? await API.saveSettings(body)
+            await store.refresh()
+        }
+    }
+}
+
+func dollars(_ d: Double) -> String { String(format: d < 1 && d > 0 ? "$%.3f" : "$%.2f", d) }
 
 // MARK: - Player
 

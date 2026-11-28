@@ -3,6 +3,17 @@ import Foundation
 struct Library: Decodable {
     let shows: [Show]
     let network: NetworkState?
+    let settings: AppSettings?
+}
+
+struct AppSettings: Decodable, Equatable {
+    var monthly_budget: Double
+    var budget_action: String
+    var mac_keep_days: Int
+    let spent_this_month: Double
+    let spent_total: Double
+    let waiting_for_budget: Int
+    let mac_storage_bytes: Int64
 }
 
 struct NetworkState: Decodable { let ok: Bool; let reason: String }
@@ -15,6 +26,7 @@ struct Show: Decodable, Identifiable, Hashable {
     let instructions: String?
     let cut_ads: Bool?
     let keep_days: Int?
+    let unplayed_days: Int?
     let episodes: [Episode]
 }
 
@@ -33,6 +45,8 @@ struct Episode: Decodable, Identifiable, Hashable {
     let keep: Bool
     let played: Bool
     let processed_at: String?
+    let phone_wanted: Bool?
+    let on_mac: Bool?
 
     var imageURL: URL? { URL(string: image) }
     var mediaURL: URL? { media_url.flatMap(URL.init(string:)) }
@@ -56,6 +70,10 @@ enum API {
         try await post("api/subscribe", body: ["url": link])
     }
 
+    static func saveSettings(_ body: [String: Any]) async throws {
+        try await post("api/settings", body: body)
+    }
+
     static func unsubscribe(_ showID: Int) async throws {
         try await post("api/shows/\(showID)/unsubscribe", body: nil)
     }
@@ -67,11 +85,12 @@ enum API {
     }
 
     static func showSettings(_ showID: Int, instructions: String? = nil, cutAds: Bool? = nil,
-                             keepDays: Int? = nil) async throws {
+                             keepDays: Int? = nil, unplayedDays: Int? = nil) async throws {
         var body: [String: Any] = [:]
         if let instructions { body["instructions"] = instructions }
         if let cutAds { body["cut_ads"] = cutAds }
         if let keepDays { body["keep_days"] = keepDays }
+        if let unplayedDays { body["unplayed_days"] = unplayedDays }
         try await post("api/shows/\(showID)/settings", body: body)
     }
 

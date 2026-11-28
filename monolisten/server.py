@@ -22,7 +22,7 @@ from feedgen.feed import FeedGenerator
 
 from . import library, network, sources
 from .common import CLEAN, DATA_DIR, PROJECT_DIR
-from .db import connect, get_setting, now, set_setting
+from .db import DEFAULTS, connect, get_setting, month_spend, now, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
 logging.basicConfig(
@@ -221,6 +221,8 @@ def episode_action(token: str, ep_id: int, action: str):
         # recut: run detection again (e.g. after changing instructions). Transcripts are
         # kept, so only the audio is downloaded again.
         con.execute("UPDATE episodes SET status='new', error=NULL, played_at=NULL WHERE id=?", (ep_id,))
+    elif action == "redownload":
+        library.make_available(con, ep)
     elif action == "delete":
         library.delete_episode(con, ep)
     else:
@@ -257,9 +259,11 @@ def api_library(token: str, request: Request):
                          "ORDER BY kind='inbox', title"):
         eps = []
         for e in con.execute(
-                "SELECT * FROM episodes WHERE show_id=? AND status IN ('new','processing','done','failed') "
-                "ORDER BY COALESCE(processed_at, created_at) DESC", (s["id"],)):
+                "SELECT * FROM episodes WHERE show_id=? "
+                "AND status IN ('new','processing','done','failed','budget') "
+                "ORDER BY COALESCE(processed_at, created_at) DESC LIMIT 100", (s["id"],)):
             eps.append({
+                "phone_wanted": library.phone_wanted(e, s), "on_mac": library.on_mac(e),
                 "id": e["id"], "title": e["title"], "description": e["description"] or "",
                 "published": e["published"], "status": e["status"], "error": e["error"],
                 "image": e["image"] or s["image"] or "",
@@ -271,9 +275,37 @@ def api_library(token: str, request: Request):
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
                        "image": s["image"] or "", "instructions": s["instructions"] or "",
                        "cut_ads": bool(s["cut_ads"]), "keep_days": s["keep_days"],
+                       "unplayed_days": s["unplayed_days"],
                        "episodes": eps})
-    return {"shows": shows, "network": network.status(),
-            "instructions": get_setting(con, "instructions")}
+    return {"shows": shows, "network": network.status(), "settings": _settings(con)}
+
+
+def _settings(con) -> dict:
+    return {
+        "monthly_budget": float(setting(con, "monthly_budget")),
+        "budget_action": setting(con, "budget_action"),
+        "mac_keep_days": int(setting(con, "mac_keep_days")),
+        "spent_this_month": round(month_spend(con), 4),
+        "spent_total": round(con.execute("SELECT COALESCE(SUM(cost),0) FROM usage").fetchone()[0], 4),
+        "waiting_for_budget": con.execute("SELECT COUNT(*) FROM episodes WHERE status='budget'").fetchone()[0],
+        "mac_storage_bytes": sum(p.stat().st_size for p in CLEAN.glob("*.mp3")),
+    }
+
+
+@app.post("/{token}/api/settings")
+async def api_settings(token: str, request: Request):
+    """{"monthly_budget": 2.0, "budget_action": "wait"|"uncut", "mac_keep_days": 14}"""
+    check(token)
+    body = await request.json()
+    con = connect()
+    if "monthly_budget" in body:
+        set_setting(con, "monthly_budget", str(max(0.0, float(body["monthly_budget"]))))
+    if body.get("budget_action") in ("wait", "uncut"):
+        set_setting(con, "budget_action", body["budget_action"])
+    if "mac_keep_days" in body:
+        set_setting(con, "mac_keep_days", str(max(0, int(body["mac_keep_days"]))))
+    library.cleanup()
+    return _settings(con)
 
 
 @app.post("/{token}/api/instructions")
@@ -297,6 +329,8 @@ async def api_show_settings(token: str, show_id: int, request: Request):
         con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
     if "keep_days" in body:
         con.execute("UPDATE shows SET keep_days=? WHERE id=?", (int(body["keep_days"]), show_id))
+    if "unplayed_days" in body:
+        con.execute("UPDATE shows SET unplayed_days=? WHERE id=?", (int(body["unplayed_days"]), show_id))
     con.commit()
     library.cleanup()
     return {"ok": True}
@@ -368,7 +402,7 @@ input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
   <input type=text name=url placeholder="One episode or YouTube video link">
   <button>Add one-off</button></form>
 {''.join(rows)}
-<p><small>Files are deleted per each show's "Keep downloads" setting (default: once played, or after 30 days).</small></p>"""
+<p><small>Claude spend this month: ${month_spend(con):.3f} of ${float(setting(con, "monthly_budget")):.2f}.</small></p>"""
     return HTMLResponse(page)
 
 

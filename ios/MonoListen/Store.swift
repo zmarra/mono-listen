@@ -10,7 +10,8 @@ final class Store: ObservableObject {
     @Published var loading = false
     @Published var progress: [Int: Double] = [:]   // episode id -> 0...1 while downloading
     @Published var local: Set<Int> = []
-    @Published var macPaused: String?   // why the Mac isn't downloading (hotspot), if it isn't
+    @Published var macPaused: String?
+    @Published var settings: AppSettings?   // why the Mac isn't downloading (hotspot), if it isn't
 
     static let folder: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -41,12 +42,12 @@ final class Store: ObservableObject {
 
     /// Ready to listen: processed on the Mac and not yet played.
     var upNext: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played }
+        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
     }
 
     var inProgress: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { ["new", "processing", "failed"].contains($0.episode.status) }
+        allEpisodes.filter { ["new", "processing", "failed", "budget"].contains($0.episode.status) }
     }
 
     func show(of episode: Episode) -> Show? {
@@ -64,6 +65,7 @@ final class Store: ObservableObject {
         do {
             let lib = try await API.library()
             shows = lib.shows
+            settings = lib.settings
             macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
             error = nil
         } catch {
@@ -76,8 +78,10 @@ final class Store: ObservableObject {
     /// Download everything new, and delete files once the Mac has removed the episode
     /// (which follows each show's "Keep downloads" setting).
     func syncDownloads() {
-        let onMac = Set(allEpisodes.filter { $0.episode.status == "done" }.map(\.episode.id))
-        for id in local where !onMac.contains(id) && Player.shared.current?.id != id {
+        // Keep what the Mac says belongs on the phone (each show's Keep downloads settings).
+        let keepSet = Set(allEpisodes.filter { $0.episode.phone_wanted ?? ($0.episode.status == "done") }
+            .map(\.episode.id))
+        for id in local where !keepSet.contains(id) && Player.shared.current?.id != id {
             try? FileManager.default.removeItem(at: Store.file(for: id))
             local.remove(id)
         }
@@ -136,6 +140,12 @@ final class Store: ObservableObject {
 
     func toggleKeep(_ ep: Episode) async {
         try? await API.episode(ep.id, ep.keep ? "unkeep" : "keep")
+        await refresh()
+    }
+
+    /// Bring back an episode from history (downloads again, or re-cuts first if needed).
+    func redownload(_ ep: Episode) async {
+        try? await API.episode(ep.id, "redownload")
         await refresh()
     }
 

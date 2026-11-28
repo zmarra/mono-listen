@@ -19,6 +19,12 @@ CREATE TABLE IF NOT EXISTS shows (
     created_at TEXT,
     last_checked TEXT
 );
+CREATE TABLE IF NOT EXISTS usage (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    episode_id INTEGER,
+    cost REAL NOT NULL               -- dollars, approximate
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT
@@ -71,6 +77,8 @@ def connect() -> sqlite3.Connection:
         con.execute("ALTER TABLE shows ADD COLUMN instructions TEXT DEFAULT ''")
     if "cut_ads" not in cols:
         con.execute("ALTER TABLE shows ADD COLUMN cut_ads INTEGER DEFAULT 1")
+    if "unplayed_days" not in cols:  # days an unplayed episode stays on the phone; -1 = forever
+        con.execute("ALTER TABLE shows ADD COLUMN unplayed_days INTEGER DEFAULT 30")
     if "keep_days" not in cols:  # days to keep an episode after you finish it; -1 = until deleted
         con.execute("ALTER TABLE shows ADD COLUMN keep_days INTEGER DEFAULT 0")
     ep_cols = {r["name"] for r in con.execute("PRAGMA table_info(episodes)")}
@@ -80,6 +88,8 @@ def connect() -> sqlite3.Connection:
     if "cut_ads" not in pl_cols:
         con.execute("ALTER TABLE pending_links ADD COLUMN cut_ads INTEGER DEFAULT 1")
         con.execute("ALTER TABLE pending_links ADD COLUMN instructions TEXT DEFAULT ''")
+    if "available_at" not in ep_cols:  # when it was last made available to the phone
+        con.execute("ALTER TABLE episodes ADD COLUMN available_at TEXT")
     if "instructions" not in ep_cols:  # instructions for just this episode (one-offs)
         con.execute("ALTER TABLE episodes ADD COLUMN instructions TEXT DEFAULT ''")
     if not con.execute("SELECT 1 FROM shows WHERE kind='inbox'").fetchone():
@@ -101,6 +111,23 @@ def set_setting(con, key: str, value: str) -> None:
     con.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
                 "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
     con.commit()
+
+
+# Defaults for the settings screen
+DEFAULTS = {
+    "monthly_budget": "2.00",        # dollars of Claude usage per calendar month
+    "budget_action": "wait",         # wait | uncut : what to do once the budget is used up
+    "mac_keep_days": "14",           # days the Mac keeps an episode's audio once the phone no longer needs it
+}
+
+
+def setting(con, key: str) -> str:
+    return get_setting(con, key, DEFAULTS.get(key, ""))
+
+
+def month_spend(con) -> float:
+    start = datetime.now(timezone.utc).strftime("%Y-%m-01")
+    return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ?", (start,)).fetchone()[0]
 
 
 def inbox_id(con) -> int:

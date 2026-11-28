@@ -78,12 +78,13 @@ def build_prompt(meta: dict, segments: list, instructions: str = "") -> str:
 
 
 def classify(slug: str, force: bool = False, model: str = MODEL, out=None,
-             instructions: str = "") -> None:
+             instructions: str = "") -> float:
+    """Returns the approximate Claude cost in dollars (0 when earlier results are reused)."""
     out = out or ADS / f"{slug}.json"
     # Reuse earlier results only if they were made with the same instructions.
     if out.exists() and not force and read_json(out).get("instructions", "") == instructions:
         print(f"Ad ranges exist: {out.name}")
-        return
+        return 0.0
     meta = read_json(meta_path(slug))
     segments = read_json(TRANSCRIPTS / f"{slug}.json")["segments"]
 
@@ -114,6 +115,7 @@ def classify(slug: str, force: bool = False, model: str = MODEL, out=None,
     })
     print(f"Found {len(result.ads)} ad ranges "
           f"({u.input_tokens} in / {u.output_tokens} out tokens, about ${cost:.3f})")
+    return cost
 
 
 if __name__ == "__main__":
