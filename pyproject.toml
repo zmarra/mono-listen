@@ -1,0 +1,12 @@
+[project]
+name = "mono-listen"
+version = "0.1.0"
+description = "Add your description here"
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.14.0",
+    "feedparser>=6.0.14",
+    "httpx>=0.29.0",
+    "mlx-whisper>=0.4.3",
+    "python-dotenv>=1.2.4",
+]

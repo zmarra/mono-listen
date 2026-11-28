@@ -1,0 +1,51 @@
+"""Shared paths and helpers.
+
+Code lives in iCloud; audio, transcripts and outputs live in DATA_DIR,
+which is outside iCloud so large files don't sync.
+"""
+import json
+import os
+import re
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_DIR / ".env")
+
+DATA_DIR = Path(os.environ.get("MONOLISTEN_DATA", Path.home() / "MonoListen-data"))
+RAW = DATA_DIR / "raw"
+TRANSCRIPTS = DATA_DIR / "transcripts"
+ADS = DATA_DIR / "ads"
+CLEAN = DATA_DIR / "clean"
+for d in (RAW, TRANSCRIPTS, ADS, CLEAN):
+    d.mkdir(parents=True, exist_ok=True)
+
+
+def slugify(text: str, maxlen: int = 80) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", text).strip("-").lower()
+    return s[:maxlen].rstrip("-") or "episode"
+
+
+def read_json(path: Path):
+    return json.loads(path.read_text())
+
+
+def write_json(path: Path, obj) -> None:
+    path.write_text(json.dumps(obj, indent=2, ensure_ascii=False))
+
+
+def hms(seconds: float) -> str:
+    seconds = max(0, seconds)
+    h, rem = divmod(int(seconds), 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:d}:{m:02d}:{s:02d}"
+
+
+def meta_path(slug: str) -> Path:
+    return RAW / f"{slug}.meta.json"
+
+
+def audio_path(slug: str) -> Path:
+    meta = read_json(meta_path(slug))
+    return RAW / meta["audio_file"]
