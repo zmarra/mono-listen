@@ -20,8 +20,8 @@ if [[ -z "$DEVICE" ]]; then
   exit 2
 fi
 xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -configuration Release \
-  -destination "generic/platform=iOS" -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/MonoListen-device" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" build | grep -E "error|BUILD" || true
+  -destination "platform=iOS,id=$DEVICE" -derivedDataPath "$HOME/Library/Developer/Xcode/DerivedData/MonoListen-device" \
+  -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM" build | grep -E "error|BUILD" || true
 APP="$HOME/Library/Developer/Xcode/DerivedData/MonoListen-device/Build/Products/Release-iphoneos/MonoListen.app"
 xcrun devicectl device install app --device "$DEVICE" "$APP"
 echo "Installed on $DEVICE at $(date)"
