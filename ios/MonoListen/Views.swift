@@ -119,17 +119,20 @@ struct EpisodeRow: View {
     }
 }
 
-/// A finished or expired episode that's no longer on the phone.
-struct HistoryRow: View {
+/// An episode that isn't on the phone: tap the button to download it, or to cut and download it.
+struct CatalogRow: View {
     @EnvironmentObject var store: Store
     let episode: Episode
+    let action: String
+    let icon: String
     @State private var asked = false
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(episode.title).font(.subheadline).lineLimit(2)
-                Text([minutes(episode.duration), episode.played ? "Played" : "Not played"]
+                Text([shortDate(episode.published), minutes(episode.duration),
+                      episode.size.map { bytes(Int64($0)) } ?? "", episode.played ? "Played" : ""]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -138,11 +141,11 @@ struct HistoryRow: View {
                 asked = true
                 Task { await store.redownload(episode) }
             } label: {
-                Image(systemName: asked ? "checkmark.circle" : "arrow.down.circle").font(.title2)
+                Image(systemName: asked ? "checkmark.circle" : icon).font(.title2)
             }
             .buttonStyle(.borderless)
             .disabled(asked)
-            .accessibilityLabel((episode.on_mac ?? false) ? "Download again" : "Cut again and download")
+            .accessibilityLabel(action)
         }
     }
 }
@@ -255,21 +258,45 @@ struct ShowDetail: View {
                     Text(((show.cut_ads ?? true)
                           ? "Instructions tell the ad cutter what to keep or cut for this show. "
                           : "New episodes of this show download as they are, with ads. ")
-                         + "Removed episodes stay listed below, so you can download them again. "
+                         + "Every episode of the show is listed below; tap the button on one to get it. "
                          + "Swipe right on an episode and tap Keep to hold on to it.")
                 }
-                let current = show.episodes.filter { $0.status != "done" || ($0.phone_wanted ?? true) }
-                let history = show.episodes.filter { $0.status == "done" && !($0.phone_wanted ?? true) }
-                ForEach(current) { ep in
-                    if ep.status == "done" {
-                        EpisodeRow(show: show, episode: ep)
-                    } else {
-                        QueueRow(show: show, episode: ep)
+                // 1. Cut and on this iPhone  2. Cut on the Mac, not downloaded  3. Not cut (yet)
+                let onPhone = show.episodes.filter { $0.status == "done" && store.local.contains($0.id) }
+                let onMac = show.episodes.filter {
+                    $0.status == "done" && !store.local.contains($0.id) && ($0.on_mac ?? true)
+                }
+                let working = show.episodes.filter { ["new", "processing", "failed", "budget"].contains($0.status) }
+                let uncut = show.episodes.filter {
+                    $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true))
+                }
+                if !working.isEmpty {
+                    Section("Cutting on your Mac") {
+                        ForEach(working) { ep in QueueRow(show: show, episode: ep) }
                     }
                 }
-                if !history.isEmpty {
-                    Section("History") {
-                        ForEach(history) { ep in HistoryRow(episode: ep) }
+                Section("On this iPhone (\(onPhone.count))") {
+                    if onPhone.isEmpty {
+                        Text("Nothing downloaded yet.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                    ForEach(onPhone) { ep in EpisodeRow(show: show, episode: ep) }
+                }
+                if !onMac.isEmpty {
+                    Section("Cut, on your Mac (\(onMac.count))") {
+                        ForEach(onMac) { ep in
+                            if store.progress[ep.id] != nil || (ep.phone_wanted ?? false) {
+                                EpisodeRow(show: show, episode: ep)   // downloading now
+                            } else {
+                                CatalogRow(episode: ep, action: "Download", icon: "arrow.down.circle")
+                            }
+                        }
+                    }
+                }
+                if !uncut.isEmpty {
+                    Section("Not cut yet (\(uncut.count))") {
+                        ForEach(uncut) { ep in
+                            CatalogRow(episode: ep, action: "Cut & download", icon: "scissors.circle")
+                        }
                     }
                 }
             }
@@ -648,6 +675,26 @@ struct Artwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size / 8))
     }
+}
+
+private let rssDate: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.dateFormat = "EEE, dd MMM yyyy HH:mm:ss Z"
+    return f
+}()
+
+/// "Nov 23" (or "Nov 23, 2024" for other years) from an RSS or YouTube date.
+func shortDate(_ s: String?) -> String {
+    guard let s, !s.isEmpty else { return "" }
+    var date = rssDate.date(from: s)
+    if date == nil, s.count == 8, let d = Int(s) {  // YouTube: YYYYMMDD
+        date = Calendar.current.date(from: DateComponents(year: d / 10000, month: d / 100 % 100, day: d % 100))
+    }
+    guard let date else { return String(s.prefix(16)) }
+    let sameYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+    return sameYear ? date.formatted(.dateTime.month(.abbreviated).day())
+                    : date.formatted(.dateTime.month(.abbreviated).day().year())
 }
 
 func bytes(_ n: Int64) -> String {

@@ -37,3 +37,4 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Mac storage cleanup (keeps audio 1 day to 30 days after the phone is done with it)
 - [x] Monthly Claude budget (default $2) with spend tracking; episodes wait or download with ads when it runs out
 - [x] Dark mode follows the iPhone setting
+- [x] Show pages list every episode in three sections: on this iPhone, cut on the Mac, not cut yet (Download or Cut & download)

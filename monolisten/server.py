@@ -221,7 +221,8 @@ def episode_action(token: str, ep_id: int, action: str):
         # recut: run detection again (e.g. after changing instructions). Transcripts are
         # kept, so only the audio is downloaded again.
         con.execute("UPDATE episodes SET status='new', error=NULL, played_at=NULL WHERE id=?", (ep_id,))
-    elif action == "redownload":
+    elif action in ("redownload", "cut"):
+        # Bring an episode to the phone: download if the Mac has it, else fetch and cut it.
         library.make_available(con, ep)
     elif action == "delete":
         library.delete_episode(con, ep)
@@ -258,10 +259,19 @@ def api_library(token: str, request: Request):
     for s in con.execute("SELECT * FROM shows WHERE subscribed=1 OR kind='inbox' "
                          "ORDER BY kind='inbox', title"):
         eps = []
-        for e in con.execute(
-                "SELECT * FROM episodes WHERE show_id=? "
-                "AND status IN ('new','processing','done','failed','budget') "
-                "ORDER BY COALESCE(processed_at, created_at) DESC LIMIT 100", (s["id"],)):
+        rows = con.execute(
+            "SELECT * FROM episodes WHERE show_id=? "
+            "AND status IN ('new','processing','done','failed','budget','skipped')", (s["id"],)).fetchall()
+        # Newest first by publish date (falls back to when we first saw it)
+        rows.sort(key=lambda e: _pubdate(e["published"] or e["created_at"] or ""), reverse=True)
+        for e in rows:
+            if e["status"] == "skipped":  # back catalog, not cut yet: keep it light
+                eps.append({"id": e["id"], "title": e["title"], "description": "",
+                            "published": e["published"], "status": "skipped", "error": None,
+                            "image": "", "media_url": None, "duration": None, "size": None,
+                            "removed_seconds": None, "keep": False, "played": False,
+                            "processed_at": None, "phone_wanted": False, "on_mac": False})
+                continue
             eps.append({
                 "phone_wanted": library.phone_wanted(e, s), "on_mac": library.on_mac(e),
                 "id": e["id"], "title": e["title"], "description": e["description"] or "",
