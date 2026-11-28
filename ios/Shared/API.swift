@@ -28,6 +28,7 @@ struct Show: Decodable, Identifiable, Hashable {
     let keep_days: Int?
     let unplayed_days: Int?
     let auto_download: Bool?
+    let oldest_first: Bool?
     let episodes: [Episode]
 }
 
@@ -87,13 +88,14 @@ enum API {
 
     static func showSettings(_ showID: Int, instructions: String? = nil, cutAds: Bool? = nil,
                              keepDays: Int? = nil, unplayedDays: Int? = nil,
-                             autoDownload: Bool? = nil) async throws {
+                             autoDownload: Bool? = nil, oldestFirst: Bool? = nil) async throws {
         var body: [String: Any] = [:]
         if let instructions { body["instructions"] = instructions }
         if let cutAds { body["cut_ads"] = cutAds }
         if let keepDays { body["keep_days"] = keepDays }
         if let unplayedDays { body["unplayed_days"] = unplayedDays }
         if let autoDownload { body["auto_download"] = autoDownload }
+        if let oldestFirst { body["oldest_first"] = oldestFirst }
         try await post("api/shows/\(showID)/settings", body: body)
     }
 

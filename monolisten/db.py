@@ -77,6 +77,8 @@ def connect() -> sqlite3.Connection:
         con.execute("ALTER TABLE shows ADD COLUMN instructions TEXT DEFAULT ''")
     if "cut_ads" not in cols:
         con.execute("ALTER TABLE shows ADD COLUMN cut_ads INTEGER DEFAULT 1")
+    if "oldest_first" not in cols:  # list episodes oldest first (serialized shows)
+        con.execute("ALTER TABLE shows ADD COLUMN oldest_first INTEGER DEFAULT 0")
     if "auto_download" not in cols:  # 0 = new episodes only appear on the show page
         con.execute("ALTER TABLE shows ADD COLUMN auto_download INTEGER DEFAULT 1")
     if "unplayed_days" not in cols:  # days an unplayed episode stays on the phone; -1 = forever

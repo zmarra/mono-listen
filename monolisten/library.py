@@ -190,6 +190,22 @@ def instructions_for(con, show_id: int, ep=None) -> str:
     return "\n\n".join(parts)
 
 
+class Cancelled(Exception):
+    pass
+
+
+def cancel(con, ep) -> None:
+    """Stop an episode on its way to the phone; it goes back to where it was."""
+    if ep["status"] in ("new", "budget", "failed"):
+        con.execute("UPDATE episodes SET status='skipped', error=NULL WHERE id=?", (ep["id"],))
+    elif ep["status"] == "processing":
+        con.execute("UPDATE episodes SET status='cancelling' WHERE id=?", (ep["id"],))
+    elif ep["status"] == "done":  # phone download: stop offering it to the phone
+        con.execute("UPDATE episodes SET available_at='1970-01-01T00:00:00+00:00', played_at=NULL "
+                    "WHERE id=?", (ep["id"],))
+    con.commit()
+
+
 def process_next() -> bool:
     """Process the oldest queued episode. Returns False if the queue is empty."""
     con = connect()
@@ -200,11 +216,20 @@ def process_next() -> bool:
     con.commit()
     log.info("Processing: %s", ep["title"])
     awake = subprocess.Popen(["caffeinate", "-i"])  # don't idle-sleep mid-episode
+
+    def stop_if_cancelled():
+        row = con.execute("SELECT status FROM episodes WHERE id=?", (ep["id"],)).fetchone()
+        if row and row["status"] == "cancelling":
+            raise Cancelled()
+
+    import monolisten.fetch as fetch_mod
+    fetch_mod.ABORT_CHECK = stop_if_cancelled
     try:
         if ep["kind"] in ("youtube", "rumble"):
             slug = fetch_youtube(ep["source_url"])
         else:
             slug = fetch(ep["source_url"], guid=ep["guid"])
+        stop_if_cancelled()
         con.execute("UPDATE episodes SET slug=? WHERE id=?", (slug, ep["id"]))
         if not ep["title"]:  # some video listings have no titles until downloaded
             from .common import meta_path, read_json
@@ -222,12 +247,14 @@ def process_next() -> bool:
             cutting = False  # "uncut": download with ads rather than wait
         if cutting:
             transcribe(slug)
+            stop_if_cancelled()
             cost = classify(slug, instructions=instructions_for(con, ep["show_id"], ep))
             if cost:
                 con.execute("INSERT INTO usage (at, episode_id, cost) VALUES (?,?,?)", (now(), ep["id"], cost))
             out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
             cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
             removed = sum(c["end"] - c["start"] for c in cuts)
+        stop_if_cancelled()
         if not cutting:  # "Don't cut ads" (or budget used up): original audio, no Whisper or Claude
             out, removed = as_is(slug), 0.0
         raw = audio_path(slug)
@@ -238,6 +265,11 @@ def process_next() -> bool:
             "removed_seconds=?, processed_at=?, available_at=? WHERE id=?",
             (os.path.basename(out), duration(out), os.path.getsize(out), removed, now(), now(), ep["id"]))
         log.info("Done: %s (%.1f min of ads removed)", ep["title"], removed / 60)
+    except Cancelled:
+        log.info("Cancelled: %s", ep["title"])
+        con.execute("UPDATE episodes SET status='skipped', error=NULL WHERE id=?", (ep["id"],))
+        for p in RAW.glob("*.part"):
+            p.unlink(missing_ok=True)
     except network.MeteredNetwork as e:
         log.info("Paused %s: %s", ep["title"], e)
         con.execute("UPDATE episodes SET status='new' WHERE id=?", (ep["id"],))
@@ -246,6 +278,7 @@ def process_next() -> bool:
         con.execute("UPDATE episodes SET status='failed', error=? WHERE id=?",
                     (str(e)[:500], ep["id"]))
     finally:
+        fetch_mod.ABORT_CHECK = None
         awake.terminate()
     con.commit()
     return True

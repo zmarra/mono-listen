@@ -47,7 +47,7 @@ final class Store: ObservableObject {
     }
 
     var inProgress: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { ["new", "processing", "failed", "budget"].contains($0.episode.status) }
+        allEpisodes.filter { ["new", "processing", "cancelling", "failed", "budget"].contains($0.episode.status) }
     }
 
     func show(of episode: Episode) -> Show? {
@@ -149,6 +149,14 @@ final class Store: ObservableObject {
         await refresh()
     }
 
+    /// Stop an episode that's being cut on the Mac or downloaded to this phone.
+    func cancel(_ ep: Episode) async {
+        Downloader.shared.cancel(id: ep.id)
+        progress[ep.id] = nil
+        try? await API.episode(ep.id, "cancel")
+        await refresh()
+    }
+
     func recut(_ ep: Episode) async {
         try? await API.episode(ep.id, "recut")
         await refresh()
@@ -178,6 +186,12 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
+    func cancel(id: Int) {
+        session.getAllTasks { tasks in
+            tasks.filter { $0.taskDescription == String(id) }.forEach { $0.cancel() }
+        }
+    }
+
     func start(_ url: URL, id: Int) {
         let task = session.downloadTask(with: url)
         task.taskDescription = String(id)
@@ -204,7 +218,8 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
     }
 
     func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard error != nil, let id = Int(task.taskDescription ?? "") else { return }
+        guard let error, let id = Int(task.taskDescription ?? "") else { return }
+        if (error as? URLError)?.code == .cancelled { return }  // you cancelled it
         Task { @MainActor in Store.shared.downloadFailed(id: id) }
     }
 

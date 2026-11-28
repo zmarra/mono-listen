@@ -7,6 +7,11 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
 - [ ] Playback speed options like Apple Podcasts: a default speed, a per-show speed that overrides it, and finer steps. Possibly also voice boost and trimming silence.
 
+- [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
+
+- [ ] Volume boost / voice clarity for quiet guests.
+- [ ] Notifications when a new cut episode is ready.
+
 ## Server
 
 - [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
@@ -39,3 +44,5 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Dark mode follows the iPhone setting
 - [x] Show pages list every episode in three sections: on this iPhone, cut on the Mac, not cut yet (Download or Cut & download)
 - [x] Auto-download new episodes on/off per show
+- [x] Cancel cuts on the Mac and downloads to the phone
+- [x] Episode order per show (newest or oldest first)

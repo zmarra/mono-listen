@@ -18,6 +18,9 @@ from .youtube import fetch_youtube, is_youtube
 
 UA = {"User-Agent": "Mozilla/5.0 (podcast client)"}
 
+# Set by the server while processing, so a cancel from the app stops a long download.
+ABORT_CHECK = None
+
 
 def strip_html(s: str) -> str:
     return re.sub(r"<[^>]+>", " ", s or "").strip()
@@ -35,8 +38,10 @@ def download(url: str, out: Path) -> None:
         with tmp.open("wb") as f:
             for i, chunk in enumerate(r.iter_bytes(1 << 16)):
                 f.write(chunk)
-                if i % 64 == 0:  # every ~4 MB, stop if we moved onto a hotspot
+                if i % 64 == 0:  # every ~4 MB, stop if we moved onto a hotspot or were cancelled
                     network.require()
+                    if ABORT_CHECK:
+                        ABORT_CHECK()
     tmp.rename(out)
 
 

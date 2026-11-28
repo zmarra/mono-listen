@@ -112,7 +112,14 @@ struct EpisodeRow: View {
 
     @ViewBuilder var downloadState: some View {
         if let p = store.progress[episode.id] {
-            ProgressView(value: p).frame(maxWidth: 160)
+            HStack {
+                ProgressView(value: p).frame(maxWidth: 160)
+                Button { Task { await store.cancel(episode) } } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel download")
+            }
         } else if !store.local.contains(episode.id) && !episode.played {
             Text("Not downloaded yet (downloads on Wi-Fi)").font(.caption2).foregroundStyle(.orange)
         }
@@ -156,10 +163,25 @@ struct QueueRow: View {
     let episode: Episode
 
     var body: some View {
+        HStack(alignment: .center) {
+            details
+            Spacer()
+            if episode.status != "cancelling" {
+                Button { Task { await store.cancel(episode) } } label: {
+                    Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(episode.status == "failed" ? "Dismiss" : "Cancel")
+            }
+        }
+    }
+
+    var details: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(show.title).font(.caption).foregroundStyle(.secondary)
             Text(episode.title).font(.subheadline).lineLimit(2)
             switch episode.status {
+            case "cancelling": Label("Cancelling...", systemImage: "xmark").font(.caption).foregroundStyle(.secondary)
             case "processing": Label("Cutting ads now", systemImage: "scissors").font(.caption)
             case "budget":
                 Label("Waiting: this month's Claude budget is used up", systemImage: "dollarsign.circle")
@@ -230,6 +252,12 @@ struct ShowDetail: View {
                             get: { show.auto_download ?? true },
                             set: { v in Task { try? await API.showSettings(show.id, autoDownload: v); await store.refresh() } }))
                     }
+                    Picker("Episode order", selection: Binding(
+                        get: { show.oldest_first ?? false },
+                        set: { v in Task { try? await API.showSettings(show.id, oldestFirst: v); await store.refresh() } })) {
+                        Text("Newest first").tag(false)
+                        Text("Oldest first").tag(true)
+                    }
                     Toggle("Cut ads", isOn: Binding(
                         get: { show.cut_ads ?? true },
                         set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
@@ -268,12 +296,15 @@ struct ShowDetail: View {
                          + "Swipe right on an episode and tap Keep to hold on to it.")
                 }
                 // 1. Cut and on this iPhone  2. Cut on the Mac, not downloaded  3. Not cut (yet)
-                let onPhone = show.episodes.filter { $0.status == "done" && store.local.contains($0.id) }
-                let onMac = show.episodes.filter {
+                let ordered = (show.oldest_first ?? false) ? Array(show.episodes.reversed()) : show.episodes
+                let onPhone = ordered.filter { $0.status == "done" && store.local.contains($0.id) }
+                let onMac = ordered.filter {
                     $0.status == "done" && !store.local.contains($0.id) && ($0.on_mac ?? true)
                 }
-                let working = show.episodes.filter { ["new", "processing", "failed", "budget"].contains($0.status) }
-                let uncut = show.episodes.filter {
+                let working = ordered.filter {
+                    ["new", "processing", "cancelling", "failed", "budget"].contains($0.status)
+                }
+                let uncut = ordered.filter {
                     $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true))
                 }
                 if !working.isEmpty {

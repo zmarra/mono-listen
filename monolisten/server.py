@@ -221,6 +221,8 @@ def episode_action(token: str, ep_id: int, action: str):
         # recut: run detection again (e.g. after changing instructions). Transcripts are
         # kept, so only the audio is downloaded again.
         con.execute("UPDATE episodes SET status='new', error=NULL, played_at=NULL WHERE id=?", (ep_id,))
+    elif action == "cancel":
+        library.cancel(con, ep)
     elif action in ("redownload", "cut"):
         # Bring an episode to the phone: download if the Mac has it, else fetch and cut it.
         library.make_available(con, ep)
@@ -261,7 +263,8 @@ def api_library(token: str, request: Request):
         eps = []
         rows = con.execute(
             "SELECT * FROM episodes WHERE show_id=? "
-            "AND status IN ('new','processing','done','failed','budget','skipped')", (s["id"],)).fetchall()
+            "AND status IN ('new','processing','cancelling','done','failed','budget','skipped')",
+            (s["id"],)).fetchall()
         # Newest first by publish date (falls back to when we first saw it)
         rows.sort(key=lambda e: _pubdate(e["published"] or e["created_at"] or ""), reverse=True)
         for e in rows:
@@ -286,6 +289,7 @@ def api_library(token: str, request: Request):
                        "image": s["image"] or "", "instructions": s["instructions"] or "",
                        "cut_ads": bool(s["cut_ads"]), "keep_days": s["keep_days"],
                        "unplayed_days": s["unplayed_days"], "auto_download": bool(s["auto_download"]),
+                       "oldest_first": bool(s["oldest_first"]),
                        "episodes": eps})
     return {"shows": shows, "network": network.status(), "settings": _settings(con)}
 
@@ -339,6 +343,8 @@ async def api_show_settings(token: str, show_id: int, request: Request):
         con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
     if "keep_days" in body:
         con.execute("UPDATE shows SET keep_days=? WHERE id=?", (int(body["keep_days"]), show_id))
+    if "oldest_first" in body:
+        con.execute("UPDATE shows SET oldest_first=? WHERE id=?", (int(bool(body["oldest_first"])), show_id))
     if "auto_download" in body:
         con.execute("UPDATE shows SET auto_download=? WHERE id=?", (int(bool(body["auto_download"])), show_id))
     if "unplayed_days" in body:
