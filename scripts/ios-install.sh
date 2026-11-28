@@ -14,7 +14,7 @@ if [[ -z "$TEAM" ]]; then
 fi
 echo "$TEAM" > "$DIR/ios/.team"
 xcodegen generate -q
-DEVICE=$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /physical/ && /(available|connected)/ {for(i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) print $i}' | head -1)
+DEVICE=$(xcrun devicectl list devices 2>/dev/null | awk '/iPhone/ && /physical/ && !/unavailable/ && /(available|connected)/ {for(i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) print $i}' | head -1)
 if [[ -z "$DEVICE" ]]; then
   echo "iPhone not found. Unlock it and connect by cable, or be on the same Wi-Fi after pairing."
   exit 2
