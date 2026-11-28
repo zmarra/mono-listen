@@ -9,6 +9,8 @@ from .common import ADS, TRANSCRIPTS, hms, read_json
 PAD_BEFORE = 0.4   # seconds of audio cut before the first ad word
 PAD_AFTER = 0.6    # seconds cut after the last ad word
 DEFAULT_KINDS = ("sponsor", "promo")
+GAP = 3.0          # an untranscribed gap this long next to an ad is treated as part of it
+                   # (music beds and jingles often have no transcript text)
 
 
 def seg_start(seg):
@@ -23,6 +25,7 @@ def cut_plan(slug: str, min_conf: float = 0.8, kinds=DEFAULT_KINDS):
     """Return (cuts, skipped). cuts is a merged list of dicts with start/end seconds."""
     segs = read_json(TRANSCRIPTS / f"{slug}.json")["segments"]
     by_id = {s["id"]: s for s in segs}
+    order = {s["id"]: i for i, s in enumerate(segs)}
     ads = read_json(ADS / f"{slug}.json")["ads"]
     cuts, skipped = [], []
     for a in ads:
@@ -30,8 +33,14 @@ def cut_plan(slug: str, min_conf: float = 0.8, kinds=DEFAULT_KINDS):
         if not first or not last or a["end_segment"] < a["start_segment"]:
             skipped.append({**a, "why": "bad segment numbers"})
             continue
-        item = {**a, "start": max(0.0, seg_start(first) - PAD_BEFORE),
-                "end": seg_end(last) + PAD_AFTER,
+        start, end = seg_start(first), seg_end(last)
+        i, j = order[first["id"]], order[last["id"]]
+        if i > 0 and start - seg_end(segs[i - 1]) >= GAP:
+            start = seg_end(segs[i - 1]) + PAD_BEFORE  # swallow the silent lead-in
+        if j + 1 < len(segs) and seg_start(segs[j + 1]) - end >= GAP:
+            end = seg_start(segs[j + 1]) - PAD_AFTER   # swallow the silent tail
+        item = {**a, "start": max(0.0, start - PAD_BEFORE),
+                "end": end + PAD_AFTER,
                 "first_text": first["text"], "last_text": last["text"]}
         if a["kind"] not in kinds:
             skipped.append({**item, "why": f"kind '{a['kind']}' not cut"})
