@@ -5,9 +5,13 @@ description = "Add your description here"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.14.0",
+    "fastapi>=0.165.0",
+    "feedgen>=1.0.0",
     "feedparser>=6.0.14",
     "httpx>=0.29.0",
     "mlx-whisper>=0.4.3",
     "python-dotenv>=1.2.4",
+    "python-multipart>=0.0.34",
+    "uvicorn>=0.54.0",
     "yt-dlp>=2026.11.23",
 ]

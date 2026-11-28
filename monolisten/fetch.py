@@ -1,10 +1,11 @@
-"""Download one episode from an RSS feed.
+"""Download one episode from an RSS feed (or a YouTube URL).
 
 Usage: python -m monolisten.fetch <rss_url or youtube url> [--index N]
   --index 0 is the newest episode (default), 1 the one before, and so on.
 Prints the episode slug used by the other steps.
 """
 import argparse
+import hashlib
 import re
 from pathlib import Path
 
@@ -14,58 +15,76 @@ import httpx
 from .common import RAW, meta_path, slugify, write_json
 from .youtube import fetch_youtube, is_youtube
 
+UA = {"User-Agent": "Mozilla/5.0 (podcast client)"}
+
 
 def strip_html(s: str) -> str:
     return re.sub(r"<[^>]+>", " ", s or "").strip()
 
 
-def fetch(rss_url: str, index: int = 0) -> str:
-    if is_youtube(rss_url):
-        return fetch_youtube(rss_url, index)
-    feed = feedparser.parse(rss_url)
-    if not feed.entries:
-        raise SystemExit(f"No episodes found in {rss_url}")
-    entry = feed.entries[index]
-    enclosure = next((l for l in entry.get("links", []) if l.get("rel") == "enclosure"), None)
-    if not enclosure:
-        raise SystemExit("That episode has no audio enclosure")
+def enclosure_of(entry):
+    return next((l for l in entry.get("links", []) if l.get("rel") == "enclosure"), None)
 
+
+def download(url: str, out: Path) -> None:
+    tmp = out.with_suffix(out.suffix + ".part")
+    with httpx.stream("GET", url, follow_redirects=True, timeout=60, headers=UA) as r:
+        r.raise_for_status()
+        with tmp.open("wb") as f:
+            for chunk in r.iter_bytes(1 << 16):
+                f.write(chunk)
+    tmp.rename(out)
+
+
+def fetch_entry(feed, entry, feed_url: str) -> str:
+    enclosure = enclosure_of(entry)
+    if not enclosure:
+        raise RuntimeError("That episode has no audio enclosure")
     show = feed.feed.get("title", "show")
-    slug = slugify(f"{show}-{entry.get('title', 'episode')}")
+    guid = entry.get("id") or enclosure["href"]
+    # short hash keeps slugs unique when two episodes share a title
+    tag = hashlib.sha1(guid.encode()).hexdigest()[:6]
+    slug = slugify(f"{show}-{entry.get('title', 'episode')}", 72) + f"-{tag}"
     ext = Path(httpx.URL(enclosure["href"]).path).suffix or ".mp3"
     out = RAW / f"{slug}{ext}"
-
     if not out.exists():
         print(f"Downloading {entry.get('title')} ...")
-        tmp = out.with_suffix(out.suffix + ".part")
-        with httpx.stream("GET", enclosure["href"], follow_redirects=True, timeout=60,
-                          headers={"User-Agent": "Mozilla/5.0 (podcast client)"}) as r:
-            r.raise_for_status()
-            with tmp.open("wb") as f:
-                for chunk in r.iter_bytes(1 << 16):
-                    f.write(chunk)
-        tmp.rename(out)
-    else:
-        print(f"Already downloaded: {out.name}")
-
+        download(enclosure["href"], out)
     write_json(meta_path(slug), {
         "slug": slug,
+        "source": "podcast",
         "show_title": show,
         "show_description": strip_html(feed.feed.get("summary", "")),
         "episode_title": entry.get("title", ""),
         "episode_description": strip_html(entry.get("summary", "")),
         "published": entry.get("published", ""),
-        "guid": entry.get("id", ""),
+        "guid": guid,
         "audio_url": enclosure["href"],
         "audio_file": out.name,
-        "feed_url": rss_url,
+        "feed_url": feed_url,
     })
     return slug
 
 
+def fetch(url: str, index: int = 0, guid: str | None = None) -> str:
+    if is_youtube(url):
+        return fetch_youtube(url, index)
+    feed = feedparser.parse(url)
+    if not feed.entries:
+        raise RuntimeError(f"No episodes found in {url}")
+    if guid:
+        entry = next((e for e in feed.entries
+                      if (e.get("id") or (enclosure_of(e) or {}).get("href")) == guid), None)
+        if entry is None:
+            raise RuntimeError(f"Episode {guid} is no longer in the feed")
+    else:
+        entry = feed.entries[index]
+    return fetch_entry(feed, entry, url)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("rss_url")
+    ap.add_argument("url")
     ap.add_argument("--index", type=int, default=0)
     a = ap.parse_args()
-    print(fetch(a.rss_url, a.index))
+    print(fetch(a.url, a.index))

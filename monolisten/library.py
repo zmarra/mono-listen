@@ -1,0 +1,178 @@
+"""Subscriptions, polling, processing and cleanup. Used by the server's worker."""
+import logging
+import os
+import subprocess
+from datetime import datetime, timedelta, timezone
+
+from . import sources
+from .classify import classify
+from .common import ADS, CLEAN, RAW, audio_path, slugify
+from .cut import cut, duration
+from .db import connect, inbox_id, now
+from .fetch import fetch
+from .plan import cut_plan
+from .transcribe import transcribe
+from .youtube import fetch_youtube
+
+log = logging.getLogger("monolisten")
+
+CUT_KINDS = tuple(os.environ.get("MONOLISTEN_CUT_KINDS", "sponsor,promo,self_promo").split(","))
+MIN_CONFIDENCE = float(os.environ.get("MONOLISTEN_MIN_CONFIDENCE", "0.8"))
+POLL_MINUTES = 30
+KEEP_DAYS = 30
+BACKFILL = 1   # how many recent episodes to process when you first subscribe
+
+
+def _insert_eps(con, show_id, eps, status_for):
+    added = 0
+    for i, e in enumerate(eps):
+        cur = con.execute(
+            "INSERT OR IGNORE INTO episodes (show_id, guid, kind, source_url, title, description, "
+            "published, image, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (show_id, e.guid, e.kind, e.source_url, e.title, e.description, e.published,
+             e.image, status_for(i), now()))
+        added += cur.rowcount
+    return added
+
+
+def subscribe(url: str) -> dict:
+    con = connect()
+    if sources.is_youtube(url):
+        show = sources.youtube_show(url)
+    else:
+        if "podcasts.apple.com" in url:
+            url, _ = sources.apple_link(url)
+        show = sources.podcast_show(url)
+    row = con.execute("SELECT id FROM shows WHERE url=?", (show.url,)).fetchone()
+    if row:
+        con.execute("UPDATE shows SET subscribed=1 WHERE id=?", (row["id"],))
+        con.commit()
+        return {"show_id": row["id"], "title": show.title, "already": True}
+    base = slugify(show.title, 50)
+    feed_slug, n = base, 2
+    while con.execute("SELECT 1 FROM shows WHERE feed_slug=?", (feed_slug,)).fetchone():
+        feed_slug, n = f"{base}-{n}", n + 1
+    cur = con.execute(
+        "INSERT INTO shows (kind, title, url, feed_slug, description, image, created_at, last_checked) "
+        "VALUES (?,?,?,?,?,?,?,?)",
+        (show.kind, show.title, show.url, feed_slug, show.description, show.image, now(), now()))
+    sid = cur.lastrowid
+    # Process the newest BACKFILL episodes; remember the rest so they are never processed.
+    _insert_eps(con, sid, show.episodes, lambda i: "new" if i < BACKFILL else "skipped")
+    con.commit()
+    log.info("Subscribed to %s", show.title)
+    return {"show_id": sid, "title": show.title, "feed_slug": feed_slug}
+
+
+def add_one_off(url: str) -> dict:
+    """Queue a single episode or video into the One-offs feed."""
+    con = connect()
+    if sources.is_youtube_video(url):
+        ep = sources.youtube_video(url)
+    elif sources.is_youtube(url):
+        ep = sources.youtube_show(url, limit=1).episodes[0]
+    else:
+        guid = None
+        if "podcasts.apple.com" in url:
+            url, guid = sources.apple_link(url)
+        show = sources.podcast_show(url)
+        ep = next((e for e in show.episodes if e.guid == guid), None) if guid else show.episodes[0]
+        if ep is None:
+            raise ValueError("Couldn't find that episode in the show's feed")
+        ep.title = f"{show.title}: {ep.title}"
+    iid = inbox_id(con)
+    existing = con.execute("SELECT id, status FROM episodes WHERE show_id=? AND guid=?",
+                           (iid, ep.guid)).fetchone()
+    if existing:
+        if existing["status"] in ("failed", "deleted"):
+            con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (existing["id"],))
+            con.commit()
+        return {"episode_id": existing["id"], "title": ep.title, "already": True}
+    _insert_eps(con, iid, [ep], lambda i: "new")
+    con.commit()
+    log.info("Queued one-off: %s", ep.title)
+    return {"title": ep.title, "queued": True}
+
+
+def poll(force: bool = False) -> int:
+    con = connect()
+    cutoff = (datetime.now(timezone.utc) - timedelta(minutes=POLL_MINUTES)).isoformat()
+    shows = con.execute("SELECT * FROM shows WHERE kind!='inbox' AND subscribed=1").fetchall()
+    total = 0
+    for s in shows:
+        if not force and s["last_checked"] and s["last_checked"] > cutoff:
+            continue
+        try:
+            show = (sources.youtube_show(s["url"]) if s["kind"] == "youtube"
+                    else sources.podcast_show(s["url"]))
+            n = _insert_eps(con, s["id"], show.episodes, lambda i: "new")
+            total += n
+            if n:
+                log.info("%s: %d new episode(s)", s["title"], n)
+        except Exception as e:  # one broken feed shouldn't stop the rest
+            log.warning("Polling %s failed: %s", s["title"], e)
+        con.execute("UPDATE shows SET last_checked=? WHERE id=?", (now(), s["id"]))
+        con.commit()
+    return total
+
+
+def process_next() -> bool:
+    """Process the oldest queued episode. Returns False if the queue is empty."""
+    con = connect()
+    ep = con.execute("SELECT * FROM episodes WHERE status='new' ORDER BY id LIMIT 1").fetchone()
+    if not ep:
+        return False
+    con.execute("UPDATE episodes SET status='processing', error=NULL WHERE id=?", (ep["id"],))
+    con.commit()
+    log.info("Processing: %s", ep["title"])
+    awake = subprocess.Popen(["caffeinate", "-i"])  # don't idle-sleep mid-episode
+    try:
+        if ep["kind"] == "youtube":
+            slug = fetch_youtube(ep["source_url"])
+        else:
+            slug = fetch(ep["source_url"], guid=ep["guid"])
+        con.execute("UPDATE episodes SET slug=? WHERE id=?", (slug, ep["id"]))
+        con.commit()
+        transcribe(slug)
+        classify(slug)
+        out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
+        cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
+        removed = sum(c["end"] - c["start"] for c in cuts)
+        raw = audio_path(slug)
+        if raw.exists():
+            raw.unlink()  # the clean copy is all we need; transcript and ads json are kept
+        con.execute(
+            "UPDATE episodes SET status='done', clean_file=?, duration=?, size=?, "
+            "removed_seconds=?, processed_at=? WHERE id=?",
+            (os.path.basename(out), duration(out), os.path.getsize(out), removed, now(), ep["id"]))
+        log.info("Done: %s (%.1f min of ads removed)", ep["title"], removed / 60)
+    except Exception as e:
+        log.exception("Failed: %s", ep["title"])
+        con.execute("UPDATE episodes SET status='failed', error=? WHERE id=?",
+                    (str(e)[:500], ep["id"]))
+    finally:
+        awake.terminate()
+    con.commit()
+    return True
+
+
+def delete_episode(con, ep) -> None:
+    if ep["clean_file"]:
+        (CLEAN / ep["clean_file"]).unlink(missing_ok=True)
+    con.execute("UPDATE episodes SET status='deleted' WHERE id=?", (ep["id"],))
+
+
+def cleanup() -> int:
+    """Delete clean files 30 days after processing, or once played (unless kept)."""
+    con = connect()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat()
+    rows = con.execute(
+        "SELECT * FROM episodes WHERE status='done' AND keep=0 AND "
+        "(processed_at < ? OR played_at IS NOT NULL)", (cutoff,)).fetchall()
+    for ep in rows:
+        delete_episode(con, ep)
+        log.info("Deleted: %s", ep["title"])
+    con.commit()
+    for p in RAW.glob("*.part"):  # interrupted downloads
+        p.unlink(missing_ok=True)
+    return len(rows)

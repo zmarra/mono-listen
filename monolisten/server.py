@@ -1,0 +1,272 @@
+"""Mono-Listen server: private ad-free feeds, plus a worker that polls and processes.
+
+Run: .venv/bin/python -m monolisten.server   (listens on port 8737)
+
+Every URL starts with a secret token (MONOLISTEN_TOKEN in .env, created on first run),
+so the feeds are private even on a shared network.
+"""
+import html
+import logging
+import os
+import secrets
+import threading
+import time
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from email.utils import format_datetime, parsedate_to_datetime
+
+import uvicorn
+from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
+from feedgen.feed import FeedGenerator
+
+from . import library, sources
+from .common import CLEAN, DATA_DIR, PROJECT_DIR
+from .db import connect, now
+
+PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+    handlers=[logging.StreamHandler(), logging.FileHandler(DATA_DIR / "server.log")])
+log = logging.getLogger("monolisten")
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
+
+def _token() -> str:
+    tok = os.environ.get("MONOLISTEN_TOKEN")
+    if not tok:
+        tok = secrets.token_urlsafe(16)
+        with open(PROJECT_DIR / ".env", "a") as f:
+            f.write(f"\nMONOLISTEN_TOKEN={tok}\n")
+        os.environ["MONOLISTEN_TOKEN"] = tok
+    return tok
+
+
+TOKEN = _token()
+
+
+def check(token: str) -> None:
+    if not secrets.compare_digest(token, TOKEN):
+        raise HTTPException(404)
+
+
+# ---------------------------------------------------------------- worker
+def worker(stop: threading.Event) -> None:
+    last_cleanup = 0.0
+    while not stop.is_set():
+        try:
+            library.poll()
+            while not stop.is_set() and library.process_next():
+                pass
+            if time.time() - last_cleanup > 3600:
+                library.cleanup()
+                last_cleanup = time.time()
+        except Exception:
+            log.exception("Worker loop error")
+        stop.wait(60)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    stop = threading.Event()
+    # Episodes left mid-processing by a crash or restart go back in the queue.
+    con = connect()
+    con.execute("UPDATE episodes SET status='new' WHERE status='processing'")
+    con.commit()
+    t = threading.Thread(target=worker, args=(stop,), daemon=True)
+    t.start()
+    log.info("Mono-Listen running on port %d", PORT)
+    yield
+    stop.set()
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+# ---------------------------------------------------------------- feeds
+def _pubdate(s: str) -> datetime:
+    for parse in (parsedate_to_datetime, datetime.fromisoformat):
+        try:
+            d = parse(s)
+            return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+        except Exception:
+            pass
+    if len(s) == 8 and s.isdigit():  # YouTube upload_date YYYYMMDD
+        return datetime(int(s[:4]), int(s[4:6]), int(s[6:]), tzinfo=timezone.utc)
+    return datetime.now(timezone.utc)
+
+
+@app.get("/{token}/feeds/{feed_slug}.xml")
+def feed(token: str, feed_slug: str, request: Request):
+    check(token)
+    con = connect()
+    show = con.execute("SELECT * FROM shows WHERE feed_slug=?", (feed_slug,)).fetchone()
+    if not show:
+        raise HTTPException(404)
+    base = str(request.base_url).rstrip("/") + f"/{TOKEN}"
+    fg = FeedGenerator()
+    fg.load_extension("podcast")
+    fg.title(f"{show['title']} (ad-free)")
+    fg.link(href=f"{base}/", rel="alternate")
+    fg.description(show["description"] or show["title"])
+    if show["image"]:
+        fg.image(show["image"])
+        fg.podcast.itunes_image(show["image"])
+    fg.podcast.itunes_block(True)  # keep it out of directories
+    eps = con.execute("SELECT * FROM episodes WHERE show_id=? AND status='done' "
+                      "ORDER BY processed_at", (show["id"],)).fetchall()
+    for e in eps:
+        fe = fg.add_entry()
+        fe.id(e["guid"])
+        fe.title(e["title"])
+        mins = (e["removed_seconds"] or 0) / 60
+        fe.description(f"[Mono-Listen removed {mins:.1f} min of ads] {e['description'] or ''}")
+        fe.enclosure(f"{base}/media/{e['clean_file']}", str(e["size"]), "audio/mpeg")
+        fe.pubDate(_pubdate(e["published"]) if e["published"] else _pubdate(e["processed_at"]))
+        fe.podcast.itunes_duration(int(e["duration"] or 0))
+        if e["image"]:
+            fe.podcast.itunes_image(e["image"])
+    return Response(fg.rss_str(pretty=True), media_type="application/rss+xml")
+
+
+@app.get("/{token}/media/{filename}")
+def media(token: str, filename: str):
+    check(token)
+    path = CLEAN / os.path.basename(filename)
+    if not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, media_type="audio/mpeg")
+
+
+# ---------------------------------------------------------------- adding things
+@app.api_route("/{token}/add", methods=["GET", "POST"])
+async def add(token: str, request: Request):
+    """Queue a one-off episode or video. Used by the iPhone Shortcut.
+
+    Accepts ?url=... or a JSON / form body with "url". Returns plain text.
+    """
+    check(token)
+    url = request.query_params.get("url")
+    if not url and request.method == "POST":
+        ctype = request.headers.get("content-type", "")
+        if "json" in ctype:
+            url = (await request.json()).get("url")
+        elif "form" in ctype:
+            url = (await request.form()).get("url")
+        else:
+            url = (await request.body()).decode().strip()
+    if not url:
+        raise HTTPException(400, "No url given")
+    try:
+        r = library.add_one_off(url.strip())
+    except Exception as e:
+        return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
+    msg = "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen"
+    return Response(f"{msg}: {r['title']}", media_type="text/plain")
+
+
+@app.post("/{token}/subscribe")
+def subscribe(token: str, url: str = Form(...)):
+    check(token)
+    try:
+        library.subscribe(url.strip())
+    except Exception as e:
+        return HTMLResponse(f"<p>Couldn't subscribe: {html.escape(str(e))}</p>", 400)
+    return RedirectResponse(f"/{TOKEN}/", 303)
+
+
+@app.post("/{token}/oneoff")
+def oneoff(token: str, url: str = Form(...)):
+    check(token)
+    try:
+        library.add_one_off(url.strip())
+    except Exception as e:
+        return HTMLResponse(f"<p>Couldn't add: {html.escape(str(e))}</p>", 400)
+    return RedirectResponse(f"/{TOKEN}/", 303)
+
+
+@app.post("/{token}/episodes/{ep_id}/{action}")
+def episode_action(token: str, ep_id: int, action: str):
+    """played | keep | unkeep | retry | delete (for the status page and a future app)."""
+    check(token)
+    con = connect()
+    ep = con.execute("SELECT * FROM episodes WHERE id=?", (ep_id,)).fetchone()
+    if not ep:
+        raise HTTPException(404)
+    if action == "played":
+        con.execute("UPDATE episodes SET played_at=? WHERE id=?", (now(), ep_id))
+    elif action in ("keep", "unkeep"):
+        con.execute("UPDATE episodes SET keep=? WHERE id=?", (int(action == "keep"), ep_id))
+    elif action == "retry":
+        con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (ep_id,))
+    elif action == "delete":
+        library.delete_episode(con, ep)
+    else:
+        raise HTTPException(400)
+    con.commit()
+    return RedirectResponse(f"/{TOKEN}/", 303)
+
+
+@app.post("/{token}/shows/{show_id}/unsubscribe")
+def unsubscribe(token: str, show_id: int):
+    check(token)
+    con = connect()
+    con.execute("UPDATE shows SET subscribed=0 WHERE id=? AND kind!='inbox'", (show_id,))
+    con.execute("UPDATE episodes SET status='skipped' WHERE show_id=? AND status='new'", (show_id,))
+    con.commit()
+    return RedirectResponse(f"/{TOKEN}/", 303)
+
+
+@app.get("/{token}/search")
+def search(token: str, q: str):
+    check(token)
+    return sources.search_podcasts(q)
+
+
+# ---------------------------------------------------------------- status page
+@app.get("/{token}/", response_class=HTMLResponse)
+def home(token: str, request: Request):
+    check(token)
+    con = connect()
+    base = str(request.base_url).rstrip("/") + f"/{TOKEN}"
+    e = html.escape
+    rows = []
+    for s in con.execute("SELECT * FROM shows WHERE subscribed=1 OR kind='inbox' "
+                         "ORDER BY kind='inbox' DESC, title"):
+        feed_url = f"{base}/feeds/{s['feed_slug']}.xml"
+        unsub = ("" if s["kind"] == "inbox" else
+                 f"<form method=post action='{base}/shows/{s['id']}/unsubscribe' class=inl>"
+                 f"<button>Unsubscribe</button></form>")
+        rows.append(f"<h3>{e(s['title'])} {unsub}</h3>"
+                    f"<p class=feed>Feed: <a href='{feed_url}'>{e(feed_url)}</a></p><ul>")
+        for ep in con.execute(
+                "SELECT * FROM episodes WHERE show_id=? AND status NOT IN ('skipped','deleted') "
+                "ORDER BY id DESC LIMIT 15", (s["id"],)):
+            extra = ""
+            if ep["status"] == "done":
+                extra = f" ({(ep['removed_seconds'] or 0)/60:.1f} min of ads removed)"
+                extra += " kept" if ep["keep"] else ""
+            if ep["status"] == "failed":
+                extra = (f" <form method=post action='{base}/episodes/{ep['id']}/retry' class=inl>"
+                         f"<button>Retry</button></form> <small>{e(ep['error'] or '')}</small>")
+            rows.append(f"<li><b>{ep['status']}</b> {e(ep['title'])}{extra}</li>")
+        rows.append("</ul>")
+    page = f"""<!doctype html><meta name=viewport content="width=device-width">
+<title>Mono-Listen</title>
+<style>body{{font:15px -apple-system,sans-serif;max-width:760px;margin:2em auto;padding:0 1em}}
+.feed{{font-size:12px;word-break:break-all;color:#666}}.inl{{display:inline}}
+input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
+<h1>Mono-Listen</h1>
+<form method=post action='{base}/subscribe'>
+  <input type=text name=url placeholder="Podcast RSS, Apple Podcasts or YouTube channel link">
+  <button>Subscribe</button></form>
+<form method=post action='{base}/oneoff'>
+  <input type=text name=url placeholder="One episode or YouTube video link">
+  <button>Add one-off</button></form>
+{''.join(rows)}
+<p><small>Files are deleted 30 days after processing, or once marked played.</small></p>"""
+    return HTMLResponse(page)
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=PORT, log_level="warning")
