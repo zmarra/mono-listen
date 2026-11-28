@@ -213,6 +213,8 @@ def episode_action(token: str, ep_id: int, action: str):
         raise HTTPException(404)
     if action == "played":
         con.execute("UPDATE episodes SET played_at=? WHERE id=?", (now(), ep_id))
+        con.commit()
+        library.cleanup()  # "delete right after I finish" shows take effect at once
     elif action in ("keep", "unkeep"):
         con.execute("UPDATE episodes SET keep=? WHERE id=?", (int(action == "keep"), ep_id))
     elif action in ("retry", "recut"):
@@ -268,7 +270,7 @@ def api_library(token: str, request: Request):
             })
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
                        "image": s["image"] or "", "instructions": s["instructions"] or "",
-                       "cut_ads": bool(s["cut_ads"]),
+                       "cut_ads": bool(s["cut_ads"]), "keep_days": s["keep_days"],
                        "episodes": eps})
     return {"shows": shows, "network": network.status(),
             "instructions": get_setting(con, "instructions")}
@@ -293,7 +295,10 @@ async def api_show_settings(token: str, show_id: int, request: Request):
                     (str(body["instructions"])[:4000], show_id))
     if "cut_ads" in body:
         con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
+    if "keep_days" in body:
+        con.execute("UPDATE shows SET keep_days=? WHERE id=?", (int(body["keep_days"]), show_id))
     con.commit()
+    library.cleanup()
     return {"ok": True}
 
 
@@ -363,7 +368,7 @@ input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
   <input type=text name=url placeholder="One episode or YouTube video link">
   <button>Add one-off</button></form>
 {''.join(rows)}
-<p><small>Files are deleted 30 days after processing, or once marked played.</small></p>"""
+<p><small>Files are deleted per each show's "Keep downloads" setting (default: once played, or after 30 days).</small></p>"""
     return HTMLResponse(page)
 
 

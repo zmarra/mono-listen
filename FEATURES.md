@@ -4,7 +4,6 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## App
 
-- [ ] Setting to manage how long downloads stay on the phone (for example: delete right after playing, after 1 day, after 1 week, or keep until I delete).
 - [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
 - [ ] Playback speed options like Apple Podcasts: a default speed, a per-show speed that overrides it, and finer steps. Possibly also voice boost and trimming silence.
 
@@ -28,6 +27,7 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Delete after a full listen or 30 days, with a Keep option
 - [x] Pause all downloading and processing when the Mac is on a phone hotspot
 - [x] Phone downloads episodes on Wi-Fi only
-- [x] Special instructions for the ad cutter (for every show, and per show), plus Re-cut
+- [x] Special instructions for the ad cutter, per show and per added link, plus Re-cut
 - [x] "Cut ads" switch per show and per added link (off = original audio)
 - [x] Bigger Add button; keyboard hides on Add, Return, scrolling or tapping outside
+- [x] Keep downloads setting per show (until finished, 1 day, 1 week or 30 days after finishing, or until deleted), plus Keep per episode

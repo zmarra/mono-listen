@@ -71,6 +71,8 @@ def connect() -> sqlite3.Connection:
         con.execute("ALTER TABLE shows ADD COLUMN instructions TEXT DEFAULT ''")
     if "cut_ads" not in cols:
         con.execute("ALTER TABLE shows ADD COLUMN cut_ads INTEGER DEFAULT 1")
+    if "keep_days" not in cols:  # days to keep an episode after you finish it; -1 = until deleted
+        con.execute("ALTER TABLE shows ADD COLUMN keep_days INTEGER DEFAULT 0")
     ep_cols = {r["name"] for r in con.execute("PRAGMA table_info(episodes)")}
     if "cut_ads" not in ep_cols:  # NULL = follow the show's setting
         con.execute("ALTER TABLE episodes ADD COLUMN cut_ads INTEGER")

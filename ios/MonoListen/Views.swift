@@ -79,6 +79,7 @@ struct EpisodeRow: View {
                             Text("\(String(format: "%.1f", episode.adMinutes)) min of ads cut")
                         }
                         if episode.keep { Image(systemName: "pin.fill") }
+                        if episode.played { Text("Played") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     downloadState
@@ -104,7 +105,7 @@ struct EpisodeRow: View {
     @ViewBuilder var downloadState: some View {
         if let p = store.progress[episode.id] {
             ProgressView(value: p).frame(maxWidth: 160)
-        } else if !store.local.contains(episode.id) {
+        } else if !store.local.contains(episode.id) && !episode.played {
             Text("Not downloaded yet (downloads on Wi-Fi)").font(.caption2).foregroundStyle(.orange)
         }
     }
@@ -160,14 +161,7 @@ struct ShowsView: View {
         }
         .navigationTitle("Shows")
         .navigationDestination(for: Show.self) { show in ShowDetail(showID: show.id) }
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink { InstructionsView() } label: { Image(systemName: "slider.horizontal.3") }
-            }
-            ToolbarItem(placement: .topBarTrailing) {
-                Button { subscribing = true } label: { Image(systemName: "plus") }
-            }
-        }
+        .toolbar { Button { subscribing = true } label: { Image(systemName: "plus") } }
         .sheet(isPresented: $subscribing) { SubscribeView() }
         .refreshable { await store.refresh() }
     }
@@ -185,6 +179,15 @@ struct ShowDetail: View {
                     Toggle("Cut ads", isOn: Binding(
                         get: { show.cut_ads ?? true },
                         set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
+                    Picker("Keep downloads", selection: Binding(
+                        get: { show.keep_days ?? 0 },
+                        set: { v in Task { try? await API.showSettings(show.id, keepDays: v); await store.refresh() } })) {
+                        Text("Until I finish it").tag(0)
+                        Text("1 day after I finish").tag(1)
+                        Text("1 week after I finish").tag(7)
+                        Text("30 days after I finish").tag(30)
+                        Text("Until I delete it").tag(-1)
+                    }
                     NavigationLink {
                         InstructionsView(show: show)
                     } label: {
@@ -193,12 +196,14 @@ struct ShowDetail: View {
                             .lineLimit(1)
                     }
                 } footer: {
-                    Text((show.cut_ads ?? true)
-                         ? "Instructions tell the ad cutter what to keep or cut for this show."
-                         : "New episodes of this show download as they are, with ads.")
+                    Text(((show.cut_ads ?? true)
+                          ? "Instructions tell the ad cutter what to keep or cut for this show. "
+                          : "New episodes of this show download as they are, with ads. ")
+                         + ((show.keep_days ?? 0) < 0 ? "" : "Unplayed episodes are removed after 30 days. ")
+                         + "Swipe right on an episode and tap Keep to hold on to it.")
                 }
                 ForEach(show.episodes) { ep in
-                    if ep.status == "done" && !ep.played {
+                    if ep.status == "done" {
                         EpisodeRow(show: show, episode: ep)
                     } else if ep.status != "done" {
                         QueueRow(show: show, episode: ep)
@@ -371,11 +376,11 @@ struct AddView: View {
 
 // MARK: - Instructions for the ad cutter
 
-/// Global instructions (show == nil) or one show's instructions.
+/// One show's instructions for the ad cutter.
 struct InstructionsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
-    var show: Show? = nil
+    let show: Show
     @State private var text = ""
     @State private var saving = false
     @FocusState private var focused: Bool
@@ -385,18 +390,14 @@ struct InstructionsView: View {
             Section {
                 TextEditor(text: $text).frame(minHeight: 160).focused($focused)
             } header: {
-                Text(show == nil ? "For every show" : "For \(show!.title)")
+                Text("For \(show.title)")
             } footer: {
                 Text("Plain English. Examples: \"Keep ads for Brand X.\" \"Keep the host's own Patreon plugs.\" \"Also cut the listener mail segment.\" Applies to new episodes; swipe right on an episode and tap Re-cut to apply it to one you already have.")
             }
             Button {
                 saving = true
                 Task {
-                    if let show {
-                        try? await API.showSettings(show.id, instructions: text)
-                    } else {
-                        try? await API.setInstructions(text)
-                    }
+                    try? await API.showSettings(show.id, instructions: text)
                     await store.refresh()
                     saving = false
                     dismiss()
@@ -415,7 +416,7 @@ struct InstructionsView: View {
             }
         }
         .navigationTitle("Ad instructions")
-        .onAppear { text = show?.instructions ?? store.instructions }
+        .onAppear { text = show.instructions ?? "" }
     }
 }
 

@@ -3,7 +3,6 @@ import Foundation
 struct Library: Decodable {
     let shows: [Show]
     let network: NetworkState?
-    let instructions: String?
 }
 
 struct NetworkState: Decodable { let ok: Bool; let reason: String }
@@ -15,6 +14,7 @@ struct Show: Decodable, Identifiable, Hashable {
     let image: String
     let instructions: String?
     let cut_ads: Bool?
+    let keep_days: Int?
     let episodes: [Episode]
 }
 
@@ -66,14 +66,12 @@ enum API {
         try await post("add", body: ["url": link, "cut": cut, "instructions": instructions])
     }
 
-    static func setInstructions(_ text: String) async throws {
-        try await post("api/instructions", body: ["instructions": text])
-    }
-
-    static func showSettings(_ showID: Int, instructions: String? = nil, cutAds: Bool? = nil) async throws {
+    static func showSettings(_ showID: Int, instructions: String? = nil, cutAds: Bool? = nil,
+                             keepDays: Int? = nil) async throws {
         var body: [String: Any] = [:]
         if let instructions { body["instructions"] = instructions }
         if let cutAds { body["cut_ads"] = cutAds }
+        if let keepDays { body["keep_days"] = keepDays }
         try await post("api/shows/\(showID)/settings", body: body)
     }
 

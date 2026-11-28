@@ -10,7 +10,6 @@ final class Store: ObservableObject {
     @Published var loading = false
     @Published var progress: [Int: Double] = [:]   // episode id -> 0...1 while downloading
     @Published var local: Set<Int> = []
-    @Published var instructions = ""
     @Published var macPaused: String?   // why the Mac isn't downloading (hotspot), if it isn't
 
     static let folder: URL = {
@@ -57,7 +56,6 @@ final class Store: ObservableObject {
         do {
             let lib = try await API.library()
             shows = lib.shows
-            instructions = lib.instructions ?? ""
             macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
             error = nil
         } catch {
@@ -67,13 +65,15 @@ final class Store: ObservableObject {
         syncDownloads()
     }
 
-    /// Download everything ready, and delete files the server no longer offers or you played.
+    /// Download everything new, and delete files once the Mac has removed the episode
+    /// (which follows each show's "Keep downloads" setting).
     func syncDownloads() {
-        let wanted = Dictionary(uniqueKeysWithValues: upNext.map { ($0.episode.id, $0.episode) })
-        for id in local where wanted[id] == nil && Player.shared.current?.id != id {
+        let onMac = Set(allEpisodes.filter { $0.episode.status == "done" }.map(\.episode.id))
+        for id in local where !onMac.contains(id) && Player.shared.current?.id != id {
             try? FileManager.default.removeItem(at: Store.file(for: id))
             local.remove(id)
         }
+        let wanted = Dictionary(uniqueKeysWithValues: upNext.map { ($0.episode.id, $0.episode) })
         for (id, ep) in wanted where !local.contains(id) && progress[id] == nil {
             if let url = ep.mediaURL {
                 progress[id] = 0

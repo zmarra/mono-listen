@@ -121,12 +121,11 @@ final class Player: ObservableObject {
         }
     }
 
-    /// When leaving an episode you finished, delete its file and saved position.
+    /// When leaving an episode you finished, forget its position. The file itself is
+    /// deleted when the Mac drops the episode, following the show's "Keep downloads" setting.
     private func finishCurrentIfPlayed() {
         guard let ep = current, markedPlayed else { return }
         UserDefaults.standard.removeObject(forKey: "pos-\(ep.id)")
-        try? FileManager.default.removeItem(at: Store.file(for: ep.id))
-        Store.shared.local.remove(ep.id)
         Task { await Store.shared.refresh() }
     }
 

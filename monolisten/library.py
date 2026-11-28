@@ -237,16 +237,30 @@ def delete_episode(con, ep) -> None:
 
 
 def cleanup() -> int:
-    """Delete clean files 30 days after processing, or once played (unless kept)."""
+    """Delete finished or old episodes, following each show's "Keep downloads" setting.
+
+    keep_days per show: days to keep an episode after you finish it (0 = right away),
+    or -1 to keep everything until you delete it. Unfinished episodes go after 30 days
+    unless the show keeps everything. An episode marked Keep is never deleted.
+    """
     con = connect()
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=KEEP_DAYS)).isoformat()
+    t = datetime.now(timezone.utc)
+    old = (t - timedelta(days=KEEP_DAYS)).isoformat()
     rows = con.execute(
-        "SELECT * FROM episodes WHERE status='done' AND keep=0 AND "
-        "(processed_at < ? OR played_at IS NOT NULL)", (cutoff,)).fetchall()
+        "SELECT e.*, COALESCE(s.keep_days, 0) AS show_keep FROM episodes e "
+        "JOIN shows s ON s.id = e.show_id WHERE e.status='done' AND e.keep=0").fetchall()
+    n = 0
     for ep in rows:
-        delete_episode(con, ep)
-        log.info("Deleted: %s", ep["title"])
+        days = ep["show_keep"]
+        if days < 0:
+            continue
+        finished = ep["played_at"] and ep["played_at"] <= (t - timedelta(days=days)).isoformat()
+        stale = (ep["processed_at"] or "") < old and not ep["played_at"]
+        if finished or stale:
+            delete_episode(con, ep)
+            log.info("Deleted: %s", ep["title"])
+            n += 1
     con.commit()
     for p in RAW.glob("*.part"):  # interrupted downloads
         p.unlink(missing_ok=True)
-    return len(rows)
+    return n
