@@ -5,8 +5,15 @@ Add ideas anywhere below. Mark finished items with [x].
 ## App
 
 - [ ] Setting to manage how long downloads stay on the phone (for example: delete right after playing, after 1 day, after 1 week, or keep until I delete).
+- [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
+- [ ] Playback speed options like Apple Podcasts: a default speed, a per-show speed that overrides it, and finer steps. Possibly also voice boost and trimming silence.
 
-## Mac server
+## Server
+
+- [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
+  - Need the PC's specs first (CPU, GPU, RAM). Whisper is fast on the Mac's M1 Max; on a PC it's fast only with an NVIDIA GPU, otherwise slow but workable, or use a paid transcription API.
+  - The nightly app reinstall still needs a Mac with Xcode (free Apple ID), so the MacBook would still have to reach the phone once a week. The $99 account with TestFlight would remove that.
+  - The hotspot guard and Tailscale both work on Windows, but the hotspot check needs a Windows version.
 
 ## Sharing with other people
 
