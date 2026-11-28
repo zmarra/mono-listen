@@ -11,3 +11,4 @@ wheels/
 .venv.nosync/
 .env
 .DS_Store
+.env.bak
