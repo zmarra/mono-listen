@@ -11,7 +11,14 @@ from pydantic import BaseModel, Field
 
 from .common import ADS, TRANSCRIPTS, hms, meta_path, read_json, write_json
 
-MODEL = "claude-opus-5-5"
+import os
+
+MODEL = os.environ.get("MONOLISTEN_MODEL", "claude-haiku-5-5")
+PRICES = {  # $ per million tokens (input, output)
+    "claude-opus-5-5": (4, 20),
+    "claude-sonnet-5-5": (2, 10),
+    "claude-haiku-5-5": (0.10, 0.50),
+}
 
 SYSTEM = """You find advertising inside podcast transcripts so it can be cut out of the audio.
 
@@ -61,8 +68,8 @@ def build_prompt(meta: dict, segments: list) -> str:
     )
 
 
-def classify(slug: str, force: bool = False) -> None:
-    out = ADS / f"{slug}.json"
+def classify(slug: str, force: bool = False, model: str = MODEL, out=None) -> None:
+    out = out or ADS / f"{slug}.json"
     if out.exists() and not force:
         print(f"Ad ranges exist: {out.name}")
         return
@@ -71,7 +78,7 @@ def classify(slug: str, force: bool = False) -> None:
 
     client = anthropic.Anthropic()
     resp = client.messages.parse(
-        model=MODEL,
+        model=model,
         max_tokens=16000,
         thinking={"type": "adaptive"},
         output_config={"effort": "high"},
@@ -85,9 +92,10 @@ def classify(slug: str, force: bool = False) -> None:
         raise SystemExit("Response hit max_tokens; nothing written.")
     result = resp.parsed_output
     u = resp.usage
-    cost = u.input_tokens * 4 / 1e6 + u.output_tokens * 20 / 1e6
+    pin, pout = PRICES.get(model, (0, 0))
+    cost = u.input_tokens * pin / 1e6 + u.output_tokens * pout / 1e6
     write_json(out, {
-        "model": MODEL,
+        "model": model,
         "usage": {"input_tokens": u.input_tokens, "output_tokens": u.output_tokens,
                   "approx_cost_usd": round(cost, 4)},
         "ads": [a.model_dump() for a in result.ads],
@@ -100,5 +108,9 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("slug")
     ap.add_argument("--force", action="store_true")
+    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--compare", action="store_true",
+                    help="write to ads/<slug>.<model>.json instead, to compare models")
     a = ap.parse_args()
-    classify(a.slug, a.force)
+    out = ADS / f"{a.slug}.{a.model}.json" if a.compare else None
+    classify(a.slug, a.force or a.compare, a.model, out)

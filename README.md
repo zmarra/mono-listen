@@ -4,7 +4,7 @@ Personal tool that removes ads from podcast episodes. Private, not for publishin
 
 Phase 1, session one: one script pipeline for one episode.
 
-    fetch -> transcribe (mlx-whisper, local) -> classify (Claude) -> plan (review) -> cut (ffmpeg)
+    fetch -> transcribe (mlx-whisper, local) -> classify (Claude Haiku 5.5; set MONOLISTEN_MODEL or --model to change) -> plan (review) -> cut (ffmpeg)
 
 ## Setup
 
