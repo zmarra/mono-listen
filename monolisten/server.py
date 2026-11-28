@@ -96,6 +96,13 @@ def _pubdate(s: str) -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _try(fn, *args):
+    try:
+        fn(*args)
+    except ValueError:  # feedgen only accepts image URLs ending in .jpg/.png
+        pass
+
+
 @app.get("/{token}/feeds/{feed_slug}.xml")
 def feed(token: str, feed_slug: str, request: Request):
     check(token)
@@ -111,7 +118,7 @@ def feed(token: str, feed_slug: str, request: Request):
     fg.description(show["description"] or show["title"])
     if show["image"]:
         fg.image(show["image"])
-        fg.podcast.itunes_image(show["image"])
+        _try(fg.podcast.itunes_image, show["image"])
     fg.podcast.itunes_block(True)  # keep it out of directories
     eps = con.execute("SELECT * FROM episodes WHERE show_id=? AND status='done' "
                       "ORDER BY processed_at", (show["id"],)).fetchall()
@@ -125,7 +132,7 @@ def feed(token: str, feed_slug: str, request: Request):
         fe.pubDate(_pubdate(e["published"]) if e["published"] else _pubdate(e["processed_at"]))
         fe.podcast.itunes_duration(int(e["duration"] or 0))
         if e["image"]:
-            fe.podcast.itunes_image(e["image"])
+            _try(fe.podcast.itunes_image, e["image"])
     return Response(fg.rss_str(pretty=True), media_type="application/rss+xml")
 
 
