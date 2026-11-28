@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS shows (
     created_at TEXT,
     last_checked TEXT
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
 CREATE TABLE IF NOT EXISTS pending_links (
     id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
@@ -60,6 +64,14 @@ def connect() -> sqlite3.Connection:
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.executescript(SCHEMA)
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(shows)")}
+    if "instructions" not in cols:  # added after the first release
+        con.execute("ALTER TABLE shows ADD COLUMN instructions TEXT DEFAULT ''")
+    if "cut_ads" not in cols:
+        con.execute("ALTER TABLE shows ADD COLUMN cut_ads INTEGER DEFAULT 1")
+    ep_cols = {r["name"] for r in con.execute("PRAGMA table_info(episodes)")}
+    if "cut_ads" not in ep_cols:  # NULL = follow the show's setting
+        con.execute("ALTER TABLE episodes ADD COLUMN cut_ads INTEGER")
     if not con.execute("SELECT 1 FROM shows WHERE kind='inbox'").fetchone():
         con.execute(
             "INSERT INTO shows (kind, title, feed_slug, description, created_at) "
@@ -68,6 +80,17 @@ def connect() -> sqlite3.Connection:
             (now(),))
         con.commit()
     return con
+
+
+def get_setting(con, key: str, default: str = "") -> str:
+    row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(con, key: str, value: str) -> None:
+    con.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+    con.commit()
 
 
 def inbox_id(con) -> int:

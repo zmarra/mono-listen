@@ -22,7 +22,7 @@ from feedgen.feed import FeedGenerator
 
 from . import library, network, sources
 from .common import CLEAN, DATA_DIR, PROJECT_DIR
-from .db import connect, now
+from .db import connect, get_setting, now, set_setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
 logging.basicConfig(
@@ -155,10 +155,13 @@ async def add(token: str, request: Request):
     """
     check(token)
     url = request.query_params.get("url")
+    cut_ads = request.query_params.get("cut", "1") not in ("0", "false", "no")
     if not url and request.method == "POST":
         ctype = request.headers.get("content-type", "")
         if "json" in ctype:
-            url = (await request.json()).get("url")
+            body = await request.json()
+            url = body.get("url")
+            cut_ads = bool(body.get("cut", True))
         elif "form" in ctype:
             url = (await request.form()).get("url")
         else:
@@ -167,7 +170,7 @@ async def add(token: str, request: Request):
         raise HTTPException(400, "No url given")
     try:
         if network.allowed():
-            r = library.add_one_off(url.strip())
+            r = library.add_one_off(url.strip(), cut_ads)
         else:
             r = library.save_for_later(url.strip(), "oneoff")
     except Exception as e:
@@ -210,8 +213,10 @@ def episode_action(token: str, ep_id: int, action: str):
         con.execute("UPDATE episodes SET played_at=? WHERE id=?", (now(), ep_id))
     elif action in ("keep", "unkeep"):
         con.execute("UPDATE episodes SET keep=? WHERE id=?", (int(action == "keep"), ep_id))
-    elif action == "retry":
-        con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (ep_id,))
+    elif action in ("retry", "recut"):
+        # recut: run detection again (e.g. after changing instructions). Transcripts are
+        # kept, so only the audio is downloaded again.
+        con.execute("UPDATE episodes SET status='new', error=NULL, played_at=NULL WHERE id=?", (ep_id,))
     elif action == "delete":
         library.delete_episode(con, ep)
     else:
@@ -260,8 +265,34 @@ def api_library(token: str, request: Request):
                 "played": e["played_at"] is not None, "processed_at": e["processed_at"],
             })
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
-                       "image": s["image"] or "", "episodes": eps})
-    return {"shows": shows, "network": network.status()}
+                       "image": s["image"] or "", "instructions": s["instructions"] or "",
+                       "cut_ads": bool(s["cut_ads"]),
+                       "episodes": eps})
+    return {"shows": shows, "network": network.status(),
+            "instructions": get_setting(con, "instructions")}
+
+
+@app.post("/{token}/api/instructions")
+async def api_instructions(token: str, request: Request):
+    """Global cutting instructions for every show: {"instructions": "..."}."""
+    check(token)
+    set_setting(connect(), "instructions", (await request.json()).get("instructions", "")[:4000])
+    return {"ok": True}
+
+
+@app.post("/{token}/api/shows/{show_id}/settings")
+async def api_show_settings(token: str, show_id: int, request: Request):
+    """Per-show settings: {"instructions": "...", "cut_ads": true}. Either key is optional."""
+    check(token)
+    body = await request.json()
+    con = connect()
+    if "instructions" in body:
+        con.execute("UPDATE shows SET instructions=? WHERE id=?",
+                    (str(body["instructions"])[:4000], show_id))
+    if "cut_ads" in body:
+        con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
+    con.commit()
+    return {"ok": True}
 
 
 @app.post("/{token}/api/episodes/{ep_id}/{action}")

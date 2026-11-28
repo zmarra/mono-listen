@@ -10,6 +10,7 @@ final class Store: ObservableObject {
     @Published var loading = false
     @Published var progress: [Int: Double] = [:]   // episode id -> 0...1 while downloading
     @Published var local: Set<Int> = []
+    @Published var instructions = ""
     @Published var macPaused: String?   // why the Mac isn't downloading (hotspot), if it isn't
 
     static let folder: URL = {
@@ -56,6 +57,7 @@ final class Store: ObservableObject {
         do {
             let lib = try await API.library()
             shows = lib.shows
+            instructions = lib.instructions ?? ""
             macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
             error = nil
         } catch {
@@ -126,6 +128,11 @@ final class Store: ObservableObject {
 
     func toggleKeep(_ ep: Episode) async {
         try? await API.episode(ep.id, ep.keep ? "unkeep" : "keep")
+        await refresh()
+    }
+
+    func recut(_ ep: Episode) async {
+        try? await API.episode(ep.id, "recut")
         await refresh()
     }
 

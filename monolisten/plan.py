@@ -8,7 +8,7 @@ from .common import ADS, TRANSCRIPTS, hms, read_json
 
 PAD_BEFORE = 0.4   # seconds of audio cut before the first ad word
 PAD_AFTER = 0.6    # seconds cut after the last ad word
-DEFAULT_KINDS = ("sponsor", "promo")
+DEFAULT_KINDS = ("sponsor", "promo", "requested")
 GAP = 3.0          # an untranscribed gap this long next to an ad is treated as part of it
                    # (music beds and jingles often have no transcript text)
 
@@ -42,7 +42,9 @@ def cut_plan(slug: str, min_conf: float = 0.8, kinds=DEFAULT_KINDS):
         item = {**a, "start": max(0.0, start - PAD_BEFORE),
                 "end": end + PAD_AFTER,
                 "first_text": first["text"], "last_text": last["text"]}
-        if a["kind"] not in kinds:
+        if a.get("listener_keep"):
+            skipped.append({**item, "why": "kept per your instructions"})
+        elif a["kind"] not in kinds:
             skipped.append({**item, "why": f"kind '{a['kind']}' not cut"})
         elif a["confidence"] < min_conf:
             skipped.append({**item, "why": f"confidence {a['confidence']:.2f} < {min_conf}"})

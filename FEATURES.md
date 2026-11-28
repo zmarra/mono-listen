@@ -28,3 +28,6 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Delete after a full listen or 30 days, with a Keep option
 - [x] Pause all downloading and processing when the Mac is on a phone hotspot
 - [x] Phone downloads episodes on Wi-Fi only
+- [x] Special instructions for the ad cutter (for every show, and per show), plus Re-cut
+- [x] "Cut ads" switch per show and per added link (off = original audio)
+- [x] Bigger Add button; keyboard hides on Add, Return, scrolling or tapping outside

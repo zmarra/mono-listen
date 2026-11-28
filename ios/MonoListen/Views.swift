@@ -97,6 +97,7 @@ struct EpisodeRow: View {
         .swipeActions(edge: .leading) {
             Button(episode.keep ? "Unkeep" : "Keep") { Task { await store.toggleKeep(episode) } }
                 .tint(.orange)
+            Button("Re-cut") { Task { await store.recut(episode) } }.tint(.blue)
         }
     }
 
@@ -159,7 +160,14 @@ struct ShowsView: View {
         }
         .navigationTitle("Shows")
         .navigationDestination(for: Show.self) { show in ShowDetail(showID: show.id) }
-        .toolbar { Button { subscribing = true } label: { Image(systemName: "plus") } }
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                NavigationLink { InstructionsView() } label: { Image(systemName: "slider.horizontal.3") }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { subscribing = true } label: { Image(systemName: "plus") }
+            }
+        }
         .sheet(isPresented: $subscribing) { SubscribeView() }
         .refreshable { await store.refresh() }
     }
@@ -173,6 +181,22 @@ struct ShowDetail: View {
         let show = store.shows.first { $0.id == showID }
         List {
             if let show {
+                Section {
+                    Toggle("Cut ads", isOn: Binding(
+                        get: { show.cut_ads ?? true },
+                        set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
+                    NavigationLink {
+                        InstructionsView(show: show)
+                    } label: {
+                        LabeledContent("Instructions",
+                                       value: (show.instructions ?? "").isEmpty ? "None" : show.instructions!)
+                            .lineLimit(1)
+                    }
+                } footer: {
+                    Text((show.cut_ads ?? true)
+                         ? "Instructions tell the ad cutter what to keep or cut for this show."
+                         : "New episodes of this show download as they are, with ads.")
+                }
                 ForEach(show.episodes) { ep in
                     if ep.status == "done" && !ep.played {
                         EpisodeRow(show: show, episode: ep)
@@ -199,8 +223,9 @@ struct SubscribeView: View {
         NavigationStack {
             List {
                 Section {
-                    TextField("Search podcasts, or paste a feed or YouTube channel link", text: $query)
+                    TextField("Search podcasts, or paste a feed, YouTube or Rumble channel link", text: $query)
                         .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .submitLabel(.search)
                         .onSubmit(go)
                     if busy { ProgressView() }
                     if let message { Text(message).font(.footnote) }
@@ -217,6 +242,7 @@ struct SubscribeView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.immediately)
             .navigationTitle("Subscribe")
             .toolbar { Button("Done") { dismiss() } }
         }
@@ -254,30 +280,73 @@ struct SubscribeView: View {
 struct AddView: View {
     @EnvironmentObject var store: Store
     @State private var link = ""
+    @State private var cut = true
     @State private var message: String?
     @State private var busy = false
+    @FocusState private var editing: Bool
 
     var body: some View {
-        Form {
-            Section {
-                TextField("YouTube, Rumble or podcast episode link", text: $link)
-                    .autocorrectionDisabled().textInputAutocapitalization(.never)
-                Button("Paste from clipboard") { link = UIPasteboard.general.string ?? "" }
-                Button("Add") { add() }.disabled(link.isEmpty || busy)
-            } footer: {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Paste a YouTube, Rumble or podcast episode link.")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    TextField("https://...", text: $link)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+                        .submitLabel(.go)
+                        .focused($editing)
+                        .onSubmit { if !link.isEmpty { add() } }
+                        .padding(12)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+                    Button {
+                        link = UIPasteboard.general.string ?? ""
+                        editing = false
+                    } label: {
+                        Image(systemName: "doc.on.clipboard").font(.title3)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityLabel("Paste")
+                }
+                Toggle("Cut ads", isOn: $cut)
+                Button {
+                    add()
+                } label: {
+                    HStack {
+                        if busy { ProgressView().tint(.white) }
+                        Text("Add to Mono-Listen").bold()
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(link.isEmpty || busy)
+                if let message { Text(message).font(.callout) }
                 Text("Single episodes go into \"Mono-Listen One-offs\". You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick Mono-Listen. Episodes download to your phone on Wi-Fi only.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            if busy { ProgressView() }
-            if let message { Text(message) }
+            .padding()
+            .frame(maxWidth: .infinity, minHeight: 650, alignment: .top)
+            .contentShape(Rectangle())
+            .onTapGesture { editing = false }   // tap anywhere outside the field to hide the keyboard
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { editing = false }
+            }
         }
         .navigationTitle("Add")
     }
 
     func add() {
+        editing = false
         busy = true
         Task {
             do {
-                message = try await API.add(link)
+                message = try await API.add(link, cut: cut)
                 link = ""
                 await store.refresh()
             } catch {
@@ -285,6 +354,56 @@ struct AddView: View {
             }
             busy = false
         }
+    }
+}
+
+// MARK: - Instructions for the ad cutter
+
+/// Global instructions (show == nil) or one show's instructions.
+struct InstructionsView: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
+    var show: Show? = nil
+    @State private var text = ""
+    @State private var saving = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Form {
+            Section {
+                TextEditor(text: $text).frame(minHeight: 160).focused($focused)
+            } header: {
+                Text(show == nil ? "For every show" : "For \(show!.title)")
+            } footer: {
+                Text("Plain English. Examples: \"Keep ads for Brand X.\" \"Keep the host's own Patreon plugs.\" \"Also cut the listener mail segment.\" Applies to new episodes; swipe right on an episode and tap Re-cut to apply it to one you already have.")
+            }
+            Button {
+                saving = true
+                Task {
+                    if let show {
+                        try? await API.showSettings(show.id, instructions: text)
+                    } else {
+                        try? await API.setInstructions(text)
+                    }
+                    await store.refresh()
+                    saving = false
+                    dismiss()
+                }
+            } label: {
+                Text(saving ? "Saving..." : "Save").bold().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .listRowBackground(Color.clear)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { focused = false }
+            }
+        }
+        .navigationTitle("Ad instructions")
+        .onAppear { text = show?.instructions ?? store.instructions }
     }
 }
 

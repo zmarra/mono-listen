@@ -1,6 +1,7 @@
 """Subscriptions, polling, processing and cleanup. Used by the server's worker."""
 import logging
 import os
+import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -8,7 +9,7 @@ from . import network, sources
 from .classify import classify
 from .common import ADS, CLEAN, RAW, audio_path, slugify
 from .cut import cut, duration
-from .db import connect, inbox_id, now
+from .db import connect, get_setting, inbox_id, now
 from .fetch import fetch
 from .plan import cut_plan
 from .transcribe import transcribe
@@ -16,7 +17,7 @@ from .youtube import fetch_youtube
 
 log = logging.getLogger("monolisten")
 
-CUT_KINDS = tuple(os.environ.get("MONOLISTEN_CUT_KINDS", "sponsor,promo,self_promo").split(","))
+CUT_KINDS = tuple(os.environ.get("MONOLISTEN_CUT_KINDS", "sponsor,promo,self_promo,requested").split(","))
 MIN_CONFIDENCE = float(os.environ.get("MONOLISTEN_MIN_CONFIDENCE", "0.8"))
 POLL_MINUTES = 30
 KEEP_DAYS = 30
@@ -64,7 +65,7 @@ def subscribe(url: str) -> dict:
     return {"show_id": sid, "title": show.title, "feed_slug": feed_slug}
 
 
-def add_one_off(url: str) -> dict:
+def add_one_off(url: str, cut_ads: bool = True) -> dict:
     """Queue a single episode or video into the One-offs feed."""
     con = connect()
     if sources.is_youtube_video(url):
@@ -89,6 +90,8 @@ def add_one_off(url: str) -> dict:
             con.commit()
         return {"episode_id": existing["id"], "title": ep.title, "already": True}
     _insert_eps(con, iid, [ep], lambda i: "new")
+    if not cut_ads:
+        con.execute("UPDATE episodes SET cut_ads=0 WHERE show_id=? AND guid=?", (iid, ep.guid))
     con.commit()
     log.info("Queued one-off: %s", ep.title)
     return {"title": ep.title, "queued": True}
@@ -139,6 +142,37 @@ def poll(force: bool = False) -> int:
     return total
 
 
+def wants_cut(con, ep) -> bool:
+    if ep["cut_ads"] is not None:
+        return bool(ep["cut_ads"])
+    row = con.execute("SELECT cut_ads FROM shows WHERE id=?", (ep["show_id"],)).fetchone()
+    return bool(row["cut_ads"]) if row and row["cut_ads"] is not None else True
+
+
+def as_is(slug: str) -> str:
+    """Copy the downloaded audio to the clean folder unchanged (MP3, converting if needed)."""
+    src = audio_path(slug)
+    out = CLEAN / f"{slug}.mp3"
+    if src.suffix.lower() == ".mp3":
+        shutil.copyfile(src, out)
+    else:
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vn",
+                        "-c:a", "libmp3lame", "-b:a", "128k", str(out)], check=True)
+    return str(out)
+
+
+def instructions_for(con, show_id: int) -> str:
+    """The listener's global instructions plus this show's own, if any."""
+    glob = get_setting(con, "instructions").strip()
+    row = con.execute("SELECT title, instructions FROM shows WHERE id=?", (show_id,)).fetchone()
+    parts = []
+    if glob:
+        parts.append(f"For every show:\n{glob}")
+    if row and (row["instructions"] or "").strip():
+        parts.append(f"For {row['title']} only:\n{row['instructions'].strip()}")
+    return "\n\n".join(parts)
+
+
 def process_next() -> bool:
     """Process the oldest queued episode. Returns False if the queue is empty."""
     con = connect()
@@ -161,11 +195,14 @@ def process_next() -> bool:
             con.execute("UPDATE episodes SET title=?, description=? WHERE id=?",
                         (m.get("episode_title", ""), m.get("episode_description", ""), ep["id"]))
         con.commit()
-        transcribe(slug)
-        classify(slug)
-        out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
-        cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
-        removed = sum(c["end"] - c["start"] for c in cuts)
+        if wants_cut(con, ep):
+            transcribe(slug)
+            classify(slug, instructions=instructions_for(con, ep["show_id"]))
+            out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
+            cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
+            removed = sum(c["end"] - c["start"] for c in cuts)
+        else:  # "Don't cut ads": serve the original audio, no Whisper or Claude
+            out, removed = as_is(slug), 0.0
         raw = audio_path(slug)
         if raw.exists():
             raw.unlink()  # the clean copy is all we need; transcript and ads json are kept

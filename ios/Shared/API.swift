@@ -3,6 +3,7 @@ import Foundation
 struct Library: Decodable {
     let shows: [Show]
     let network: NetworkState?
+    let instructions: String?
 }
 
 struct NetworkState: Decodable { let ok: Bool; let reason: String }
@@ -12,6 +13,8 @@ struct Show: Decodable, Identifiable, Hashable {
     let kind: String
     let title: String
     let image: String
+    let instructions: String?
+    let cut_ads: Bool?
     let episodes: [Episode]
 }
 
@@ -57,14 +60,25 @@ enum API {
         try await post("api/shows/\(showID)/unsubscribe", body: nil)
     }
 
-    /// Queue a one-off episode or YouTube video. Returns the server's message.
+    /// Queue a one-off episode or video. Returns the server's message.
     @discardableResult
-    static func add(_ link: String) async throws -> String {
-        try await post("add", body: ["url": link])
+    static func add(_ link: String, cut: Bool = true) async throws -> String {
+        try await post("add", body: ["url": link, "cut": cut])
+    }
+
+    static func setInstructions(_ text: String) async throws {
+        try await post("api/instructions", body: ["instructions": text])
+    }
+
+    static func showSettings(_ showID: Int, instructions: String? = nil, cutAds: Bool? = nil) async throws {
+        var body: [String: Any] = [:]
+        if let instructions { body["instructions"] = instructions }
+        if let cutAds { body["cut_ads"] = cutAds }
+        try await post("api/shows/\(showID)/settings", body: body)
     }
 
     @discardableResult
-    static func post(_ path: String, body: [String: String]?) async throws -> String {
+    static func post(_ path: String, body: [String: Any]?) async throws -> String {
         var req = URLRequest(url: url(path))
         req.httpMethod = "POST"
         req.timeoutInterval = 120
