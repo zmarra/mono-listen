@@ -65,7 +65,7 @@ def subscribe(url: str) -> dict:
     return {"show_id": sid, "title": show.title, "feed_slug": feed_slug}
 
 
-def add_one_off(url: str, cut_ads: bool = True) -> dict:
+def add_one_off(url: str, cut_ads: bool = True, instructions: str = "") -> dict:
     """Queue a single episode or video into the One-offs feed."""
     con = connect()
     if sources.is_youtube_video(url):
@@ -90,17 +90,18 @@ def add_one_off(url: str, cut_ads: bool = True) -> dict:
             con.commit()
         return {"episode_id": existing["id"], "title": ep.title, "already": True}
     _insert_eps(con, iid, [ep], lambda i: "new")
-    if not cut_ads:
-        con.execute("UPDATE episodes SET cut_ads=0 WHERE show_id=? AND guid=?", (iid, ep.guid))
+    con.execute("UPDATE episodes SET cut_ads=?, instructions=? WHERE show_id=? AND guid=?",
+                (None if cut_ads else 0, instructions[:4000], iid, ep.guid))
     con.commit()
     log.info("Queued one-off: %s", ep.title)
     return {"title": ep.title, "queued": True}
 
 
-def save_for_later(url: str, mode: str) -> dict:
+def save_for_later(url: str, mode: str, cut_ads: bool = True, instructions: str = "") -> dict:
     """On a hotspot: remember the link and resolve it once back on Wi-Fi."""
     con = connect()
-    con.execute("INSERT INTO pending_links (url, mode, created_at) VALUES (?,?,?)", (url, mode, now()))
+    con.execute("INSERT INTO pending_links (url, mode, created_at, cut_ads, instructions) "
+                "VALUES (?,?,?,?,?)", (url, mode, now(), int(cut_ads), instructions))
     con.commit()
     return {"title": url, "saved_for_wifi": True}
 
@@ -111,7 +112,10 @@ def resolve_pending() -> None:
         if not network.allowed():
             return
         try:
-            (subscribe if row["mode"] == "subscribe" else add_one_off)(row["url"])
+            if row["mode"] == "subscribe":
+                subscribe(row["url"])
+            else:
+                add_one_off(row["url"], bool(row["cut_ads"]), row["instructions"] or "")
         except Exception as e:
             log.warning("Saved link %s failed: %s", row["url"], e)
         con.execute("DELETE FROM pending_links WHERE id=?", (row["id"],))
@@ -161,8 +165,8 @@ def as_is(slug: str) -> str:
     return str(out)
 
 
-def instructions_for(con, show_id: int) -> str:
-    """The listener's global instructions plus this show's own, if any."""
+def instructions_for(con, show_id: int, ep=None) -> str:
+    """The listener's global instructions, plus this show's and this episode's own."""
     glob = get_setting(con, "instructions").strip()
     row = con.execute("SELECT title, instructions FROM shows WHERE id=?", (show_id,)).fetchone()
     parts = []
@@ -170,6 +174,8 @@ def instructions_for(con, show_id: int) -> str:
         parts.append(f"For every show:\n{glob}")
     if row and (row["instructions"] or "").strip():
         parts.append(f"For {row['title']} only:\n{row['instructions'].strip()}")
+    if ep is not None and (ep["instructions"] or "").strip():
+        parts.append(f"For this episode only:\n{ep['instructions'].strip()}")
     return "\n\n".join(parts)
 
 
@@ -197,7 +203,7 @@ def process_next() -> bool:
         con.commit()
         if wants_cut(con, ep):
             transcribe(slug)
-            classify(slug, instructions=instructions_for(con, ep["show_id"]))
+            classify(slug, instructions=instructions_for(con, ep["show_id"], ep))
             out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
             cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
             removed = sum(c["end"] - c["start"] for c in cuts)

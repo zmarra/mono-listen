@@ -281,9 +281,11 @@ struct AddView: View {
     @EnvironmentObject var store: Store
     @State private var link = ""
     @State private var cut = true
+    @State private var instructions = ""
     @State private var message: String?
     @State private var busy = false
     @FocusState private var editing: Bool
+    @FocusState private var editingInstructions: Bool
 
     var body: some View {
         ScrollView {
@@ -309,6 +311,14 @@ struct AddView: View {
                     .accessibilityLabel("Paste")
                 }
                 Toggle("Cut ads", isOn: $cut)
+                if cut {
+                    TextField("Instructions for this one (optional), e.g. \"keep ads for Brand X\"",
+                              text: $instructions, axis: .vertical)
+                        .lineLimit(2...5)
+                        .focused($editingInstructions)
+                        .padding(12)
+                        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+                }
                 Button {
                     add()
                 } label: {
@@ -329,13 +339,13 @@ struct AddView: View {
             .padding()
             .frame(maxWidth: .infinity, minHeight: 650, alignment: .top)
             .contentShape(Rectangle())
-            .onTapGesture { editing = false }   // tap anywhere outside the field to hide the keyboard
+            .onTapGesture { editing = false; editingInstructions = false }   // tap outside to hide the keyboard
         }
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") { editing = false }
+                Button("Done") { editing = false; editingInstructions = false }
             }
         }
         .navigationTitle("Add")
@@ -343,11 +353,13 @@ struct AddView: View {
 
     func add() {
         editing = false
+        editingInstructions = false
         busy = true
         Task {
             do {
-                message = try await API.add(link, cut: cut)
+                message = try await API.add(link, cut: cut, instructions: cut ? instructions : "")
                 link = ""
+                instructions = ""
                 await store.refresh()
             } catch {
                 message = error.localizedDescription

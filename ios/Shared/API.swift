@@ -62,8 +62,8 @@ enum API {
 
     /// Queue a one-off episode or video. Returns the server's message.
     @discardableResult
-    static func add(_ link: String, cut: Bool = true) async throws -> String {
-        try await post("add", body: ["url": link, "cut": cut])
+    static func add(_ link: String, cut: Bool = true, instructions: String = "") async throws -> String {
+        try await post("add", body: ["url": link, "cut": cut, "instructions": instructions])
     }
 
     static func setInstructions(_ text: String) async throws {

@@ -156,12 +156,14 @@ async def add(token: str, request: Request):
     check(token)
     url = request.query_params.get("url")
     cut_ads = request.query_params.get("cut", "1") not in ("0", "false", "no")
+    instructions = request.query_params.get("instructions", "")
     if not url and request.method == "POST":
         ctype = request.headers.get("content-type", "")
         if "json" in ctype:
             body = await request.json()
             url = body.get("url")
             cut_ads = bool(body.get("cut", True))
+            instructions = str(body.get("instructions") or "")
         elif "form" in ctype:
             url = (await request.form()).get("url")
         else:
@@ -170,9 +172,9 @@ async def add(token: str, request: Request):
         raise HTTPException(400, "No url given")
     try:
         if network.allowed():
-            r = library.add_one_off(url.strip(), cut_ads)
+            r = library.add_one_off(url.strip(), cut_ads, instructions)
         else:
-            r = library.save_for_later(url.strip(), "oneoff")
+            r = library.save_for_later(url.strip(), "oneoff", cut_ads, instructions)
     except Exception as e:
         return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
     msg = ("Saved. Your Mac is on a hotspot, so it'll process this once it's back on Wi-Fi"

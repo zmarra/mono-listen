@@ -27,7 +27,9 @@ CREATE TABLE IF NOT EXISTS pending_links (
     id INTEGER PRIMARY KEY,
     url TEXT NOT NULL,
     mode TEXT NOT NULL,              -- oneoff | subscribe
-    created_at TEXT
+    created_at TEXT,
+    cut_ads INTEGER DEFAULT 1,
+    instructions TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS episodes (
     id INTEGER PRIMARY KEY,
@@ -72,6 +74,12 @@ def connect() -> sqlite3.Connection:
     ep_cols = {r["name"] for r in con.execute("PRAGMA table_info(episodes)")}
     if "cut_ads" not in ep_cols:  # NULL = follow the show's setting
         con.execute("ALTER TABLE episodes ADD COLUMN cut_ads INTEGER")
+    pl_cols = {r["name"] for r in con.execute("PRAGMA table_info(pending_links)")}
+    if "cut_ads" not in pl_cols:
+        con.execute("ALTER TABLE pending_links ADD COLUMN cut_ads INTEGER DEFAULT 1")
+        con.execute("ALTER TABLE pending_links ADD COLUMN instructions TEXT DEFAULT ''")
+    if "instructions" not in ep_cols:  # instructions for just this episode (one-offs)
+        con.execute("ALTER TABLE episodes ADD COLUMN instructions TEXT DEFAULT ''")
     if not con.execute("SELECT 1 FROM shows WHERE kind='inbox'").fetchone():
         con.execute(
             "INSERT INTO shows (kind, title, feed_slug, description, created_at) "
