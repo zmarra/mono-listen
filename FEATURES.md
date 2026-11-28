@@ -12,6 +12,8 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] Volume boost / voice clarity for quiet guests.
 - [ ] Notifications when a new cut episode is ready.
 
+- [ ] Performance pass: make the app faster and smoother (lighter episode lists for big back catalogs, quicker launch, caching artwork) and speed up cutting where possible.
+
 ## Server
 
 - [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
