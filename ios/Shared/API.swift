@@ -1,0 +1,100 @@
+import Foundation
+
+struct Library: Decodable { let shows: [Show] }
+
+struct Show: Decodable, Identifiable, Hashable {
+    let id: Int
+    let kind: String
+    let title: String
+    let image: String
+    let episodes: [Episode]
+}
+
+struct Episode: Decodable, Identifiable, Hashable {
+    let id: Int
+    let title: String
+    let description: String
+    let published: String?
+    let status: String
+    let error: String?
+    let image: String
+    let media_url: String?
+    let duration: Double?
+    let size: Int?
+    let removed_seconds: Double?
+    let keep: Bool
+    let played: Bool
+    let processed_at: String?
+
+    var imageURL: URL? { URL(string: image) }
+    var mediaURL: URL? { media_url.flatMap(URL.init(string:)) }
+    var adMinutes: Double { (removed_seconds ?? 0) / 60 }
+}
+
+enum API {
+    static func url(_ path: String) -> URL { Config.serverBase.appendingPathComponent(path) }
+
+    static func library() async throws -> Library {
+        let (data, resp) = try await URLSession.shared.data(from: url("api/library"))
+        try check(resp, data)
+        return try JSONDecoder().decode(Library.self, from: data)
+    }
+
+    static func episode(_ id: Int, _ action: String) async throws {
+        try await post("api/episodes/\(id)/\(action)", body: nil)
+    }
+
+    static func subscribe(_ link: String) async throws {
+        try await post("api/subscribe", body: ["url": link])
+    }
+
+    static func unsubscribe(_ showID: Int) async throws {
+        try await post("api/shows/\(showID)/unsubscribe", body: nil)
+    }
+
+    /// Queue a one-off episode or YouTube video. Returns the server's message.
+    @discardableResult
+    static func add(_ link: String) async throws -> String {
+        try await post("add", body: ["url": link])
+    }
+
+    @discardableResult
+    static func post(_ path: String, body: [String: String]?) async throws -> String {
+        var req = URLRequest(url: url(path))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 120
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        try check(resp, data)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func check(_ resp: URLResponse, _ data: Data) throws {
+        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            let msg = String(decoding: data, as: UTF8.self)
+            throw NSError(domain: "MonoListen", code: (resp as? HTTPURLResponse)?.statusCode ?? 0,
+                          userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Server error" : msg])
+        }
+    }
+}
+
+struct SearchResult: Decodable, Identifiable, Hashable {
+    let title: String
+    let author: String
+    let feed_url: String
+    let image: String
+    var id: String { feed_url }
+}
+
+extension API {
+    static func search(_ term: String) async throws -> [SearchResult] {
+        var comps = URLComponents(url: url("search"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "q", value: term)]
+        let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+        try check(resp, data)
+        return try JSONDecoder().decode([SearchResult].self, from: data)
+    }
+}

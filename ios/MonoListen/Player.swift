@@ -1,0 +1,196 @@
+import AVFoundation
+import MediaPlayer
+import UIKit
+
+/// Plays downloaded episodes: resume position, speed, lock-screen controls.
+@MainActor
+final class Player: ObservableObject {
+    static let shared = Player()
+
+    @Published var current: Episode?
+    @Published var isPlaying = false
+    @Published var position: Double = 0
+    @Published var duration: Double = 0
+    @Published var rate: Float = UserDefaults.standard.object(forKey: "rate") as? Float ?? 1.0
+
+    private let player = AVPlayer()
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var markedPlayed = false
+
+    /// Counts as a full listen once you're this close to the end (skipping outros is fine).
+    private let finishedFraction = 0.95
+
+    init() {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        setupRemoteCommands()
+        timeObserver = player.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main
+        ) { [weak self] t in
+            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        }
+        restoreLast()
+    }
+
+    func play(_ ep: Episode) {
+        let file = Store.file(for: ep.id)
+        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        if current?.id == ep.id {
+            resume()
+            return
+        }
+        finishCurrentIfPlayed()
+        current = ep
+        markedPlayed = false
+        UserDefaults.standard.set(ep.id, forKey: "lastEpisode")
+        let item = AVPlayerItem(url: file)
+        player.replaceCurrentItem(with: item)
+        duration = ep.duration ?? 0
+        let saved = UserDefaults.standard.double(forKey: "pos-\(ep.id)")
+        if saved > 0 { player.seek(to: CMTime(seconds: saved, preferredTimescale: 1)) }
+        position = saved
+        if let o = endObserver { NotificationCenter.default.removeObserver(o) }
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.ended() }
+        }
+        resume()
+    }
+
+    func resume() {
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player.playImmediately(atRate: rate)
+        isPlaying = true
+        updateNowPlaying()
+    }
+
+    func pause() {
+        player.pause()
+        isPlaying = false
+        save()
+        updateNowPlaying()
+    }
+
+    func toggle() { isPlaying ? pause() : resume() }
+
+    func skip(_ seconds: Double) { seek(to: position + seconds) }
+
+    func seek(to t: Double) {
+        let target = max(0, min(t, max(duration - 1, 0)))
+        player.seek(to: CMTime(seconds: target, preferredTimescale: 600))
+        position = target
+        updateNowPlaying()
+    }
+
+    func setRate(_ r: Float) {
+        rate = r
+        UserDefaults.standard.set(r, forKey: "rate")
+        if isPlaying { player.rate = r }
+        updateNowPlaying()
+    }
+
+    private func tick(_ t: Double) {
+        guard current != nil, t.isFinite else { return }
+        position = t
+        if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
+        if Int(t) % 5 == 0 { save() }
+        if !markedPlayed, duration > 0, t / duration >= finishedFraction, let ep = current {
+            markedPlayed = true
+            Task { try? await API.episode(ep.id, "played") }
+        }
+    }
+
+    private func save() {
+        guard let ep = current else { return }
+        UserDefaults.standard.set(position, forKey: "pos-\(ep.id)")
+    }
+
+    private func ended() {
+        isPlaying = false
+        guard let ep = current else { return }
+        markedPlayed = true
+        Task { await Store.shared.markPlayed(ep) }
+        // Roll on to the next ready episode, if one is downloaded.
+        if let next = Store.shared.upNext.map(\.episode)
+            .first(where: { $0.id != ep.id && Store.shared.local.contains($0.id) }) {
+            play(next)
+        } else {
+            finishCurrentIfPlayed()
+            current = nil
+        }
+    }
+
+    /// When leaving an episode you finished, delete its file and saved position.
+    private func finishCurrentIfPlayed() {
+        guard let ep = current, markedPlayed else { return }
+        UserDefaults.standard.removeObject(forKey: "pos-\(ep.id)")
+        try? FileManager.default.removeItem(at: Store.file(for: ep.id))
+        Store.shared.local.remove(ep.id)
+        Task { await Store.shared.refresh() }
+    }
+
+    private func restoreLast() {
+        // Shows the last episode in the mini player after a relaunch (paused).
+        let id = UserDefaults.standard.integer(forKey: "lastEpisode")
+        guard id != 0, FileManager.default.fileExists(atPath: Store.file(for: id).path) else { return }
+        Task {
+            await Store.shared.refresh()
+            if let ep = Store.shared.allEpisodes.map(\.episode).first(where: { $0.id == id }), current == nil {
+                play(ep)
+                pause()
+            }
+        }
+    }
+
+    // MARK: lock screen
+
+    private func setupRemoteCommands() {
+        let c = MPRemoteCommandCenter.shared()
+        c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
+        c.skipForwardCommand.preferredIntervals = [30]
+        c.skipForwardCommand.addTarget { [weak self] _ in self?.skip(30); return .success }
+        c.skipBackwardCommand.preferredIntervals = [15]
+        c.skipBackwardCommand.addTarget { [weak self] _ in self?.skip(-15); return .success }
+        c.changePlaybackPositionCommand.addTarget { [weak self] e in
+            if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(to: e.positionTime) }
+            return .success
+        }
+    }
+
+    private func updateNowPlaying() {
+        guard let ep = current else {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: ep.title,
+            MPMediaItemPropertyArtist: Store.shared.show(of: ep)?.title ?? "Mono-Listen",
+            MPMediaItemPropertyPlaybackDuration: duration,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,
+        ]
+        if let art = ArtworkCache.image(for: ep.imageURL) {
+            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: art.size) { _ in art }
+        }
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+}
+
+/// Small in-memory cache so the lock screen can show artwork.
+enum ArtworkCache {
+    private static var cache: [URL: UIImage] = [:]
+
+    static func image(for url: URL?) -> UIImage? {
+        guard let url else { return nil }
+        if let img = cache[url] { return img }
+        Task.detached {
+            if let (data, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: data) {
+                await MainActor.run { cache[url] = img }
+            }
+        }
+        return nil
+    }
+}

@@ -1,0 +1,183 @@
+import Foundation
+
+/// The library from the server, plus which episodes are downloaded on this phone.
+@MainActor
+final class Store: ObservableObject {
+    static let shared = Store()
+
+    @Published var shows: [Show] = []
+    @Published var error: String?
+    @Published var loading = false
+    @Published var progress: [Int: Double] = [:]   // episode id -> 0...1 while downloading
+    @Published var local: Set<Int> = []
+
+    static let folder: URL = {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Episodes", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        var d = dir
+        try? d.setResourceValues(values)
+        return dir
+    }()
+
+    static func file(for id: Int) -> URL { folder.appendingPathComponent("\(id).mp3") }
+
+    init() { scanLocal() }
+
+    var allEpisodes: [(show: Show, episode: Episode)] {
+        shows.flatMap { s in s.episodes.map { (s, $0) } }
+    }
+
+    /// Ready to listen: processed on the Mac and not yet played.
+    var upNext: [(show: Show, episode: Episode)] {
+        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played }
+            .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
+    }
+
+    var inProgress: [(show: Show, episode: Episode)] {
+        allEpisodes.filter { ["new", "processing", "failed"].contains($0.episode.status) }
+    }
+
+    func show(of episode: Episode) -> Show? {
+        shows.first { $0.episodes.contains { $0.id == episode.id } }
+    }
+
+    func scanLocal() {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: Store.folder.path)) ?? []
+        local = Set(files.compactMap { Int($0.replacingOccurrences(of: ".mp3", with: "")) })
+    }
+
+    func refresh() async {
+        loading = true
+        defer { loading = false }
+        do {
+            shows = try await API.library().shows
+            error = nil
+        } catch {
+            self.error = "Can't reach your Mac. Is it awake, with Tailscale on? (\(error.localizedDescription))"
+            return
+        }
+        syncDownloads()
+    }
+
+    /// Download everything ready, and delete files the server no longer offers or you played.
+    func syncDownloads() {
+        let wanted = Dictionary(uniqueKeysWithValues: upNext.map { ($0.episode.id, $0.episode) })
+        for id in local where wanted[id] == nil && Player.shared.current?.id != id {
+            try? FileManager.default.removeItem(at: Store.file(for: id))
+            local.remove(id)
+        }
+        for (id, ep) in wanted where !local.contains(id) && progress[id] == nil {
+            if let url = ep.mediaURL {
+                progress[id] = 0
+                Downloader.shared.start(url, id: id)
+            }
+        }
+    }
+
+    func downloadFinished(id: Int, tempFile: URL) {
+        let dest = Store.file(for: id)
+        try? FileManager.default.removeItem(at: dest)
+        do {
+            try FileManager.default.moveItem(at: tempFile, to: dest)
+            local.insert(id)
+        } catch {
+            self.error = "Couldn't save a download: \(error.localizedDescription)"
+        }
+        progress[id] = nil
+    }
+
+    private var retried: Set<Int> = []
+
+    /// Background downloads can fail (or never start, e.g. in the simulator).
+    /// Fall back once to a normal download while the app is open.
+    func downloadFailed(id: Int) {
+        guard !retried.contains(id),
+              let url = upNext.first(where: { $0.episode.id == id })?.episode.mediaURL else {
+            progress[id] = nil
+            return
+        }
+        retried.insert(id)
+        progress[id] = 0
+        Task {
+            do {
+                let (tmp, resp) = try await URLSession.shared.download(from: url)
+                try API.check(resp, Data())
+                downloadFinished(id: id, tempFile: tmp)
+            } catch {
+                progress[id] = nil
+                self.error = "Download failed: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    func markPlayed(_ ep: Episode) async {
+        try? await API.episode(ep.id, "played")
+        await refresh()
+    }
+
+    func toggleKeep(_ ep: Episode) async {
+        try? await API.episode(ep.id, ep.keep ? "unkeep" : "keep")
+        await refresh()
+    }
+
+    func retry(_ ep: Episode) async {
+        try? await API.episode(ep.id, "retry")
+        await refresh()
+    }
+
+    func unsubscribe(_ show: Show) async {
+        try? await API.unsubscribe(show.id)
+        await refresh()
+    }
+}
+
+/// Background downloads that keep going when the app is closed.
+final class Downloader: NSObject, URLSessionDownloadDelegate {
+    static let shared = Downloader()
+    private lazy var session: URLSession = {
+        let cfg = URLSessionConfiguration.background(withIdentifier: "com.zmarra.monolisten.downloads")
+        cfg.sessionSendsLaunchEvents = true
+        cfg.isDiscretionary = false
+        return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+    }()
+
+    func start(_ url: URL, id: Int) {
+        let task = session.downloadTask(with: url)
+        task.taskDescription = String(id)
+        task.resume()
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
+        guard let id = Int(downloadTask.taskDescription ?? "") else { return }
+        if let http = downloadTask.response as? HTTPURLResponse, http.statusCode != 200 {
+            Task { @MainActor in Store.shared.downloadFailed(id: id) }
+            return
+        }
+        // The temp file is deleted when this method returns, so move it first.
+        let keep = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-\(UUID()).mp3")
+        try? FileManager.default.moveItem(at: location, to: keep)
+        Task { @MainActor in Store.shared.downloadFinished(id: id, tempFile: keep) }
+    }
+
+    func urlSession(_ s: URLSession, downloadTask: URLSessionDownloadTask, didWriteData _: Int64,
+                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
+        guard let id = Int(downloadTask.taskDescription ?? ""), totalBytesExpectedToWrite > 0 else { return }
+        let p = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
+        Task { @MainActor in Store.shared.progress[id] = p }
+    }
+
+    func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        guard error != nil, let id = Int(task.taskDescription ?? "") else { return }
+        Task { @MainActor in Store.shared.downloadFailed(id: id) }
+    }
+
+    func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
+        DispatchQueue.main.async {
+            AppDelegate.backgroundCompletion?()
+            AppDelegate.backgroundCompletion = nil
+        }
+    }
+}

@@ -1,0 +1,7 @@
+import Foundation
+
+/// Where the Mono-Listen server lives. The token in the path is the password,
+/// so this file is not committed (see Config.example.swift).
+enum Config {
+    static let serverBase = URL(string: "http://YOUR-MAC.tailXXXX.ts.net:8737/YOUR_TOKEN")!
+}
