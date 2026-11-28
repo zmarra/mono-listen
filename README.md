@@ -14,7 +14,7 @@ Phase 1, session one: one script pipeline for one episode.
     cp .env.example .env    # then put your Claude API key in .env
 
 The Python environment lives in `.venv.nosync` so iCloud skips it. Audio, transcripts
-and clean files live in `~/MonoListen-data` (outside iCloud). The Whisper model is cached
+and clean files live in `the folder set by MONOLISTEN_DATA in .env (default ~/MonoListen-data)` (outside iCloud). The Whisper model is cached
 by Hugging Face in `~/.cache/huggingface`.
 
 ## Run one episode
@@ -33,7 +33,7 @@ Or step by step (each step skips work already on disk; pass `--force` to redo):
 `plan` and `cut` take `--min-confidence` (default 0.8) and `--kinds`
 (default `sponsor,promo`; add `self_promo` to also cut Patreon and "rate us" plugs).
 
-Output: `~/MonoListen-data/clean/<slug>.mp3`.
+Output: `the folder set by MONOLISTEN_DATA in .env (default ~/MonoListen-data)/clean/<slug>.mp3`.
 
 ## YouTube
 
