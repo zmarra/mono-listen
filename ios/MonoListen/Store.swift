@@ -25,6 +25,14 @@ final class Store: ObservableObject {
 
     static func file(for id: Int) -> URL { folder.appendingPathComponent("\(id).mp3") }
 
+    /// Space used by downloaded episodes on this phone.
+    var localBytes: Int64 {
+        local.reduce(0) { total, id in
+            let size = (try? FileManager.default.attributesOfItem(atPath: Store.file(for: id).path)[.size]) as? Int64
+            return total + (size ?? 0)
+        }
+    }
+
     init() { scanLocal() }
 
     var allEpisodes: [(show: Show, episode: Episode)] {

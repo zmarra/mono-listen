@@ -45,6 +45,13 @@ struct UpNextView: View {
             ForEach(store.upNext, id: \.episode.id) { item in
                 EpisodeRow(show: item.show, episode: item.episode)
             }
+            if !store.local.isEmpty {
+                Section {
+                    LabeledContent("Downloaded on this iPhone",
+                                   value: "\(store.local.count) episodes, \(bytes(store.localBytes))")
+                        .font(.footnote)
+                }
+            }
             if !store.inProgress.isEmpty {
                 Section("On your Mac") {
                     ForEach(store.inProgress, id: \.episode.id) { item in
@@ -75,6 +82,7 @@ struct EpisodeRow: View {
                     Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(3)
                     HStack(spacing: 8) {
                         Text(minutes(episode.duration))
+                        if let size = episode.size { Text(bytes(Int64(size))) }
                         if episode.adMinutes > 0.05 {
                             Text("\(String(format: "%.1f", episode.adMinutes)) min of ads cut")
                         }
@@ -510,6 +518,10 @@ struct Artwork: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size / 8))
     }
+}
+
+func bytes(_ n: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
 }
 
 func minutes(_ seconds: Double?) -> String {
