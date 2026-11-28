@@ -230,6 +230,56 @@ def search(token: str, q: str):
     return sources.search_podcasts(q)
 
 
+# ---------------------------------------------------------------- JSON API (iPhone app)
+@app.get("/{token}/api/library")
+def api_library(token: str, request: Request):
+    """Shows plus their episodes: ready ones with a media URL, and the processing queue."""
+    check(token)
+    con = connect()
+    base = str(request.base_url).rstrip("/") + f"/{TOKEN}"
+    shows = []
+    for s in con.execute("SELECT * FROM shows WHERE subscribed=1 OR kind='inbox' "
+                         "ORDER BY kind='inbox', title"):
+        eps = []
+        for e in con.execute(
+                "SELECT * FROM episodes WHERE show_id=? AND status IN ('new','processing','done','failed') "
+                "ORDER BY COALESCE(processed_at, created_at) DESC", (s["id"],)):
+            eps.append({
+                "id": e["id"], "title": e["title"], "description": e["description"] or "",
+                "published": e["published"], "status": e["status"], "error": e["error"],
+                "image": e["image"] or s["image"] or "",
+                "media_url": f"{base}/media/{e['clean_file']}" if e["status"] == "done" else None,
+                "duration": e["duration"], "size": e["size"],
+                "removed_seconds": e["removed_seconds"], "keep": bool(e["keep"]),
+                "played": e["played_at"] is not None, "processed_at": e["processed_at"],
+            })
+        shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
+                       "image": s["image"] or "", "episodes": eps})
+    return {"shows": shows}
+
+
+@app.post("/{token}/api/episodes/{ep_id}/{action}")
+def api_episode(token: str, ep_id: int, action: str):
+    episode_action(token, ep_id, action)
+    return {"ok": True}
+
+
+@app.post("/{token}/api/subscribe")
+async def api_subscribe(token: str, request: Request):
+    check(token)
+    url = (await request.json()).get("url", "")
+    try:
+        return library.subscribe(url.strip())
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/{token}/api/shows/{show_id}/unsubscribe")
+def api_unsubscribe(token: str, show_id: int):
+    unsubscribe(token, show_id)
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------- status page
 @app.get("/{token}/", response_class=HTMLResponse)
 def home(token: str, request: Request):
