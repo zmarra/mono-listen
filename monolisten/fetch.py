@@ -1,6 +1,6 @@
 """Download one episode from an RSS feed.
 
-Usage: python -m monolisten.fetch <rss_url> [--index N]
+Usage: python -m monolisten.fetch <rss_url or youtube url> [--index N]
   --index 0 is the newest episode (default), 1 the one before, and so on.
 Prints the episode slug used by the other steps.
 """
@@ -12,6 +12,7 @@ import feedparser
 import httpx
 
 from .common import RAW, meta_path, slugify, write_json
+from .youtube import fetch_youtube, is_youtube
 
 
 def strip_html(s: str) -> str:
@@ -19,6 +20,8 @@ def strip_html(s: str) -> str:
 
 
 def fetch(rss_url: str, index: int = 0) -> str:
+    if is_youtube(rss_url):
+        return fetch_youtube(rss_url, index)
     feed = feedparser.parse(rss_url)
     if not feed.entries:
         raise SystemExit(f"No episodes found in {rss_url}")

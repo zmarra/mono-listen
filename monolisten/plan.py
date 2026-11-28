@@ -48,6 +48,14 @@ def cut_plan(slug: str, min_conf: float = 0.8, kinds=DEFAULT_KINDS):
             skipped.append({**item, "why": f"confidence {a['confidence']:.2f} < {min_conf}"})
         else:
             cuts.append(item)
+    sb = ADS / f"{slug}.sponsorblock.json"
+    if sb.exists():  # crowd-sourced YouTube segments: exact times, trusted as-is
+        for s in read_json(sb)["segments"]:
+            item = {"kind": s["kind"], "sponsor": "SponsorBlock", "confidence": 1.0,
+                    "note": f"{s['votes']} votes", "start": s["start"], "end": s["end"],
+                    "first_text": "(SponsorBlock)", "last_text": "(SponsorBlock)"}
+            (cuts if s["kind"] in kinds else skipped).append(
+                item if s["kind"] in kinds else {**item, "why": f"kind '{s['kind']}' not cut"})
     cuts.sort(key=lambda c: c["start"])
     merged = []
     for c in cuts:

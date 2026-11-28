@@ -34,3 +34,14 @@ Or step by step (each step skips work already on disk; pass `--force` to redo):
 (default `sponsor,promo`; add `self_promo` to also cut Patreon and "rate us" plugs).
 
 Output: `~/MonoListen-data/clean/<slug>.mp3`.
+
+## YouTube
+
+Pass a YouTube video, channel or playlist URL anywhere an RSS URL goes:
+
+    .venv/bin/python -m monolisten.run "https://www.youtube.com/@SomeChannel"   # newest video
+    .venv/bin/python -m monolisten.run "https://www.youtube.com/watch?v=..."
+
+yt-dlp downloads the audio as MP3 (it uses `deno`, installed with Homebrew). The free
+SponsorBlock API is checked first; its crowd-sourced segments are cut alongside whatever
+Claude finds. Expect yt-dlp to need an update now and then (`uv lock --upgrade-package yt-dlp`).
