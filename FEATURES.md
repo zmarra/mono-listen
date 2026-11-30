@@ -26,7 +26,11 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## Sharing with other people
 
-- [ ] Let other people use Mono-Listen without plugging their phones into my laptop. Needs the $99 Apple Developer account (TestFlight install links), a login per person on the server, and a way for them to reach my Mac (Tailscale sharing).
+- [ ] Make it usable by others. Goal: go through the full app development process, even if it never reaches the App Store (Apple would likely reject an ad-cutting app). Steps:
+  - Get the $99 Apple Developer account and hand out the app through TestFlight (install by link, no cable, builds last 90 days).
+  - Move off Tailscale to a public, secured server address (on the Mac or a cheap cloud server), with HTTPS.
+  - Simple per-user accounts, so each person sees only their own shows, settings and budget.
+  - Plan for cost and load as users grow: Claude and transcription cost per episode, Mac or server capacity, and per-user spending caps.
 
 ## Done
 
