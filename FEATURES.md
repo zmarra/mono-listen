@@ -31,6 +31,7 @@ Add ideas anywhere below. Mark finished items with [x].
   - Move off Tailscale to a public, secured server address (on the Mac or a cheap cloud server), with HTTPS.
   - Simple per-user accounts, so each person sees only their own shows, settings and budget.
   - Plan for cost and load as users grow: Claude and transcription cost per episode, Mac or server capacity, and per-user spending caps.
+  - Gather feedback from testers: TestFlight's built-in screenshot feedback, the in-app "Report a problem" button, and a short check-in with each tester. Collect it in one place and feed it back into this list.
 
 ## Done
 
