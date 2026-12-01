@@ -22,6 +22,8 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Smart Up Next order: rank by what you actually listen to, not just release date. Simple version: give each show a score from your recent listening (e.g. share of its last few episodes you finished, recent plays count more), then sort Up Next by show score with newer episodes breaking ties, so a new episode of a show you always finish beats a newer one from a show you skip. Keep a "Newest first" option.
 
+- [ ] Share button on episodes and shows: sends a normal public link (the show's Apple Podcasts or YouTube page), so anyone can listen without Mono-Listen. Later, for Mono-Listen users, a link that opens the ad-free episode in their app.
+
 ## Server
 
 - [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
