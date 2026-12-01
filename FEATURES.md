@@ -24,7 +24,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Share button on episodes and shows: sends a normal public link (the show's Apple Podcasts or YouTube page), so anyone can listen without Mono-Listen. Later, for Mono-Listen users, a link that opens the ad-free episode in their app.
 
-- [ ] Tip button next to the Claude spend in Settings, linking to my Venmo. Label ideas: "Chip in for the AI costs", "Support Mono-Listen", "Buy me a coffee". Venmo handle to fill in. (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
+- [ ] Tip button next to the Claude spend in Settings, linking to my Venmo (@zmarra, venmo.com/u/zmarra). Label ideas: "Chip in for the AI costs", "Support Mono-Listen", "Buy me a coffee". (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
 
 ## Server
 
