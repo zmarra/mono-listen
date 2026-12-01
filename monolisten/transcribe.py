@@ -1,15 +1,44 @@
-"""Transcribe an episode locally with mlx-whisper (word timestamps).
+"""Transcribe an episode locally with Whisper large-v3-turbo (word timestamps).
+
+On a Mac this uses mlx-whisper (Apple Silicon GPU). On Windows it uses
+faster-whisper on the NVIDIA GPU (CUDA), falling back to the CPU if there's no GPU.
 
 Usage: python -m monolisten.transcribe <slug>
 """
 import argparse
+import sys
 import time
-
-import mlx_whisper
 
 from .common import TRANSCRIPTS, audio_path, write_json
 
-MODEL = "mlx-community/whisper-large-v3-turbo"
+if sys.platform == "darwin":
+    MODEL = "mlx-community/whisper-large-v3-turbo"
+else:
+    MODEL = "large-v3-turbo"
+
+_fw_model = None
+
+
+def _run_whisper(path: str) -> dict:
+    """Returns {"language", "segments": [{start, end, text, words: [{word, start, end}]}]}."""
+    if sys.platform == "darwin":
+        import mlx_whisper
+        return mlx_whisper.transcribe(path, path_or_hf_repo=MODEL, word_timestamps=True,
+                                      condition_on_previous_text=False)
+    global _fw_model
+    from faster_whisper import WhisperModel
+    if _fw_model is None:  # load once per server run; the GPU keeps it warm
+        try:
+            _fw_model = WhisperModel(MODEL, device="cuda", compute_type="float16")
+        except Exception:
+            _fw_model = WhisperModel(MODEL, device="cpu", compute_type="int8")
+    segs, info = _fw_model.transcribe(path, word_timestamps=True,
+                                      condition_on_previous_text=False, beam_size=1)
+    out = []
+    for s in segs:
+        out.append({"start": s.start, "end": s.end, "text": s.text,
+                    "words": [{"word": w.word, "start": w.start, "end": w.end} for w in (s.words or [])]})
+    return {"language": info.language, "segments": out}
 
 
 def transcribe(slug: str, force: bool = False) -> None:
@@ -18,10 +47,7 @@ def transcribe(slug: str, force: bool = False) -> None:
         print(f"Transcript exists: {out.name}")
         return
     t0 = time.time()
-    result = mlx_whisper.transcribe(
-        str(audio_path(slug)), path_or_hf_repo=MODEL, word_timestamps=True,
-        condition_on_previous_text=False,  # reduces runaway repetition on long audio
-    )
+    result = _run_whisper(str(audio_path(slug)))
     segments = [
         {
             "id": i,

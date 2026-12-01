@@ -6,6 +6,8 @@ pauses there. Two independent checks; either one pauses work:
      Read with a tiny Swift helper (tools/netcheck.swift), compiled on first use.
   2. iPhone hotspots hand out addresses in 172.20.10.0/28, so a default gateway
      of 172.20.10.1 means a hotspot even if the first check is unavailable.
+On Windows, check 1 reads Windows' own "metered connection" flag (set automatically for
+many hotspots, or by hand in Wi-Fi settings) and check 2 reads the default route.
 Optional: MONOLISTEN_BLOCK_GATEWAYS in .env, a comma-separated list of extra gateway
 IPs to treat as metered (for example an Android hotspot's 192.168.43.1).
 """
@@ -13,6 +15,7 @@ import json
 import logging
 import os
 import subprocess
+import sys
 import time
 
 from .common import DATA_DIR, PROJECT_DIR
@@ -31,7 +34,19 @@ class MeteredNetwork(Exception):
     """Raised to stop a download when the Mac moves onto a hotspot."""
 
 
+def _ps(script: str) -> str:
+    return subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                          capture_output=True, text=True, timeout=20).stdout.strip()
+
+
 def _gateway():
+    if sys.platform == "win32":
+        try:
+            gw = _ps("(Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | "
+                     "Sort-Object RouteMetric | Select-Object -First 1).NextHop")
+            return gw or None
+        except Exception:
+            return None
     try:
         out = subprocess.run(["route", "-n", "get", "default"], capture_output=True,
                              text=True, timeout=5).stdout
@@ -43,7 +58,30 @@ def _gateway():
     return None
 
 
+def _path_windows():
+    script = (
+        "$p=[Windows.Networking.Connectivity.NetworkInformation,Windows.Networking.Connectivity,"
+        "ContentType=WindowsRuntime]::GetInternetConnectionProfile();"
+        "if(-not $p){'none'} else {$c=$p.GetConnectionCost();"
+        "'{0}|{1}|{2}' -f $c.NetworkCostType,$c.Roaming,$p.IsWlanConnectionProfile}")
+    try:
+        out = _ps(script)
+    except Exception:
+        return None
+    if not out:
+        return None
+    if out == "none":
+        return {"satisfied": False}
+    cost, roaming, wlan = (out.split("|") + ["", "", ""])[:3]
+    return {"satisfied": True,
+            "expensive": cost in ("Fixed", "Variable") or roaming == "True",
+            "constrained": False,
+            "interfaces": ["wifi"] if wlan == "True" else ["wiredEthernet"]}
+
+
 def _path():
+    if sys.platform == "win32":
+        return _path_windows()
     if not HELPER.exists() and SOURCE.exists():
         HELPER.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(["swiftc", "-O", str(SOURCE), "-o", str(HELPER)],

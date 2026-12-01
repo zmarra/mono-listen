@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 from . import network, sources
 from .classify import classify
-from .common import ADS, CLEAN, RAW, audio_path, slugify
+from .common import ADS, CLEAN, RAW, audio_path, keep_awake, slugify
 from .cut import cut, duration
 from .db import connect, get_setting, inbox_id, month_spend, now, setting
 from .fetch import fetch
@@ -215,7 +215,7 @@ def process_next() -> bool:
     con.execute("UPDATE episodes SET status='processing', error=NULL WHERE id=?", (ep["id"],))
     con.commit()
     log.info("Processing: %s", ep["title"])
-    awake = subprocess.Popen(["caffeinate", "-i"])  # don't idle-sleep mid-episode
+    awake = keep_awake().__enter__()  # don't idle-sleep mid-episode
 
     def stop_if_cancelled():
         row = con.execute("SELECT status FROM episodes WHERE id=?", (ep["id"],)).fetchone()
@@ -279,7 +279,7 @@ def process_next() -> bool:
                     (str(e)[:500], ep["id"]))
     finally:
         fetch_mod.ABORT_CHECK = None
-        awake.terminate()
+        awake.__exit__(None, None, None)
     con.commit()
     return True
 

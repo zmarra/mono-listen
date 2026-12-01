@@ -24,6 +24,30 @@ for d in (RAW, TRANSCRIPTS, ADS, CLEAN):
     d.mkdir(parents=True, exist_ok=True)
 
 
+class keep_awake:
+    """Keep the computer from idle-sleeping while an episode is processed."""
+
+    def __enter__(self):
+        import subprocess
+        import sys
+        self._proc = None
+        if sys.platform == "darwin":
+            self._proc = subprocess.Popen(["caffeinate", "-i"])
+        elif sys.platform == "win32":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # CONTINUOUS|SYSTEM
+        return self
+
+    def __exit__(self, *exc):
+        import sys
+        if self._proc:
+            self._proc.terminate()
+        elif sys.platform == "win32":
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
+        return False
+
+
 def slugify(text: str, maxlen: int = 80) -> str:
     s = re.sub(r"[^a-zA-Z0-9]+", "-", text).strip("-").lower()
     return s[:maxlen].rstrip("-") or "episode"
