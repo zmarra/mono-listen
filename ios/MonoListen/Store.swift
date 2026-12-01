@@ -1,4 +1,6 @@
 import Foundation
+import UIKit
+import UserNotifications
 
 /// The library from the server, plus which episodes are downloaded on this phone.
 @MainActor
@@ -100,6 +102,7 @@ final class Store: ObservableObject {
         do {
             try FileManager.default.moveItem(at: tempFile, to: dest)
             local.insert(id)
+            notifyReady(id)
         } catch {
             self.error = "Couldn't save a download: \(error.localizedDescription)"
         }
@@ -110,6 +113,18 @@ final class Store: ObservableObject {
 
     /// Background downloads can fail (or never start, e.g. in the simulator).
     /// Fall back once to a normal download while the app is open.
+    /// "New episode ready" notification, only when the app isn't open in front of you.
+    private func notifyReady(_ id: Int) {
+        guard UIApplication.shared.applicationState != .active,
+              let item = allEpisodes.first(where: { $0.episode.id == id }) else { return }
+        let content = UNMutableNotificationContent()
+        content.title = item.show.title
+        content.body = "Ready to play, ads cut: \(item.episode.title)"
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "ready-\(id)", content: content, trigger: nil))
+    }
+
     func downloadFailed(id: Int) {
         guard !retried.contains(id),
               let url = upNext.first(where: { $0.episode.id == id })?.episode.mediaURL else {

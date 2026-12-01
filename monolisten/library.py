@@ -17,7 +17,7 @@ from .youtube import fetch_youtube
 
 log = logging.getLogger("monolisten")
 
-CUT_KINDS = tuple(os.environ.get("MONOLISTEN_CUT_KINDS", "sponsor,promo,self_promo,requested").split(","))
+CUT_KINDS = tuple(os.environ.get("MONOLISTEN_CUT_KINDS", "sponsor,promo,self_promo").split(","))
 MIN_CONFIDENCE = float(os.environ.get("MONOLISTEN_MIN_CONFIDENCE", "0.8"))
 POLL_MINUTES = 30
 KEEP_DAYS = 30

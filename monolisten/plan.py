@@ -8,7 +8,7 @@ from .common import ADS, TRANSCRIPTS, hms, read_json
 
 PAD_BEFORE = 0.4   # seconds of audio cut before the first ad word
 PAD_AFTER = 0.6    # seconds cut after the last ad word
-DEFAULT_KINDS = ("sponsor", "promo", "requested")
+DEFAULT_KINDS = ("sponsor", "promo")
 GAP = 3.0          # an untranscribed gap this long next to an ad is treated as part of it
                    # (music beds and jingles often have no transcript text)
 

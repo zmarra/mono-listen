@@ -269,7 +269,8 @@ def api_library(token: str, request: Request):
         rows.sort(key=lambda e: _pubdate(e["published"] or e["created_at"] or ""), reverse=True)
         for e in rows:
             if e["status"] == "skipped":  # back catalog, not cut yet: keep it light
-                eps.append({"id": e["id"], "title": e["title"], "description": "",
+                eps.append({"id": e["id"], "title": e["title"],
+                            "description": _clean(e["description"])[:200],
                             "published": e["published"], "status": "skipped", "error": None,
                             "image": "", "media_url": None, "duration": None, "size": None,
                             "removed_seconds": None, "keep": False, "played": False,
@@ -277,7 +278,7 @@ def api_library(token: str, request: Request):
                 continue
             eps.append({
                 "phone_wanted": library.phone_wanted(e, s), "on_mac": library.on_mac(e),
-                "id": e["id"], "title": e["title"], "description": e["description"] or "",
+                "id": e["id"], "title": e["title"], "description": _clean(e["description"]),
                 "published": e["published"], "status": e["status"], "error": e["error"],
                 "image": e["image"] or s["image"] or "",
                 "media_url": f"{base}/media/{e['clean_file']}" if e["status"] == "done" else None,
@@ -292,6 +293,40 @@ def api_library(token: str, request: Request):
                        "oldest_first": bool(s["oldest_first"]),
                        "episodes": eps})
     return {"shows": shows, "network": network.status(), "settings": _settings(con)}
+
+
+def _clean(text) -> str:
+    """Feed descriptions: decode HTML entities and tidy whitespace."""
+    import re
+    t = re.sub(r"[ \t\xa0]+", " ", html.unescape(text or ""))
+    return re.sub(r"\s*\n\s*(\n\s*)+", "\n\n", t).strip()
+
+
+@app.get("/{token}/api/episodes/{ep_id}")
+def api_episode_detail(token: str, ep_id: int):
+    """Full details for one episode (the list only carries a preview for uncut ones)."""
+    check(token)
+    e = connect().execute("SELECT * FROM episodes WHERE id=?", (ep_id,)).fetchone()
+    if not e:
+        raise HTTPException(404)
+    return {"id": e["id"], "title": e["title"], "description": _clean(e["description"]),
+            "published": e["published"]}
+
+
+@app.post("/{token}/api/report")
+async def api_report(token: str, request: Request):
+    """Report a problem: {"text": "...", "episode_id": 12, "position": 754.2}"""
+    check(token)
+    body = await request.json()
+    text = str(body.get("text", "")).strip()[:4000]
+    if not text:
+        raise HTTPException(400, "Empty report")
+    con = connect()
+    con.execute("INSERT INTO reports (at, episode_id, position, text) VALUES (?,?,?,?)",
+                (now(), body.get("episode_id"), body.get("position"), text))
+    con.commit()
+    log.info("Problem reported: %s", text[:120])
+    return {"ok": True}
 
 
 def _settings(con) -> dict:
@@ -379,6 +414,22 @@ def api_unsubscribe(token: str, show_id: int):
 
 
 # ---------------------------------------------------------------- status page
+def _reports_html(con, e) -> str:
+    rows = con.execute(
+        "SELECT r.*, ep.title AS ep_title FROM reports r LEFT JOIN episodes ep ON ep.id = r.episode_id "
+        "ORDER BY r.id DESC LIMIT 50").fetchall()
+    if not rows:
+        return ""
+    items = []
+    for r in rows:
+        where = ""
+        if r["ep_title"]:
+            pos = f" at {int(r['position'] // 60)}:{int(r['position'] % 60):02d}" if r["position"] else ""
+            where = f"<br><small>{e(r['ep_title'])}{pos}</small>"
+        items.append(f"<li><small>{e(r['at'][:16].replace('T', ' '))}</small> {e(r['text'])}{where}</li>")
+    return "<h2>Reported problems</h2><ul>" + "".join(items) + "</ul>"
+
+
 @app.get("/{token}/", response_class=HTMLResponse)
 def home(token: str, request: Request):
     check(token)
@@ -420,6 +471,7 @@ input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
   <input type=text name=url placeholder="One episode or YouTube video link">
   <button>Add one-off</button></form>
 {''.join(rows)}
+{_reports_html(con, e)}
 <p><small>Claude spend this month: ${month_spend(con):.3f} of ${float(setting(con, "monthly_budget")):.2f}.</small></p>"""
     return HTMLResponse(page)
 

@@ -19,6 +19,14 @@ CREATE TABLE IF NOT EXISTS shows (
     created_at TEXT,
     last_checked TEXT
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL,
+    episode_id INTEGER,
+    position REAL,                   -- seconds into the episode, if reported from the player
+    text TEXT NOT NULL,
+    resolved INTEGER DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS usage (
     id INTEGER PRIMARY KEY,
     at TEXT NOT NULL,

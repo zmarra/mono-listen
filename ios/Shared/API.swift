@@ -76,6 +76,21 @@ enum API {
         try await post("api/settings", body: body)
     }
 
+    struct EpisodeDetail: Decodable { let id: Int; let title: String; let description: String; let published: String? }
+
+    static func episodeDetail(_ id: Int) async throws -> EpisodeDetail {
+        let (data, resp) = try await URLSession.shared.data(from: url("api/episodes/\(id)"))
+        try check(resp, data)
+        return try JSONDecoder().decode(EpisodeDetail.self, from: data)
+    }
+
+    static func report(_ text: String, episodeID: Int?, position: Double?) async throws {
+        var body: [String: Any] = ["text": text]
+        if let episodeID { body["episode_id"] = episodeID }
+        if let position { body["position"] = position }
+        try await post("api/report", body: body)
+    }
+
     static func unsubscribe(_ showID: Int) async throws {
         try await post("api/shows/\(showID)/unsubscribe", body: nil)
     }

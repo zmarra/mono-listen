@@ -1,5 +1,6 @@
 import BackgroundTasks
 import SwiftUI
+import UserNotifications
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var backgroundCompletion: (() -> Void)?
@@ -41,7 +42,10 @@ struct MonoListenApp: App {
             RootView()
                 .environmentObject(store)
                 .environmentObject(player)
-                .task { await store.refresh() }
+                .task {
+                    _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+                    await store.refresh()
+                }
         }
         .onChange(of: phase) { _, new in
             if new == .active { Task { await store.refresh() } }

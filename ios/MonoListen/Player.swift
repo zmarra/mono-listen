@@ -45,6 +45,7 @@ final class Player: ObservableObject {
         UserDefaults.standard.set(ep.id, forKey: "lastEpisode")
         let item = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: item)
+        rate = rate(for: ep)
         duration = ep.duration ?? 0
         let saved = UserDefaults.standard.double(forKey: "pos-\(ep.id)")
         if saved > 0 { player.seek(to: CMTime(seconds: saved, preferredTimescale: 1)) }
@@ -83,10 +84,39 @@ final class Player: ObservableObject {
         updateNowPlaying()
     }
 
-    func setRate(_ r: Float) {
+    // MARK: speed
+    // A default speed for everything, plus an optional speed saved per show.
+
+    var defaultRate: Float { UserDefaults.standard.object(forKey: "rate") as? Float ?? 1.0 }
+
+    func showRate(_ showID: Int) -> Float? {
+        UserDefaults.standard.object(forKey: "speed-show-\(showID)") as? Float
+    }
+
+    /// Speed for an episode: its show's saved speed, or the default.
+    func rate(for ep: Episode) -> Float {
+        if let id = Store.shared.show(of: ep)?.id, let r = showRate(id) { return r }
+        return defaultRate
+    }
+
+    /// Change speed live. forShow saves it for the current show; otherwise it becomes the default.
+    func setRate(_ r: Float, forShow: Bool) {
+        let r = (r * 20).rounded() / 20   // keep it to clean 0.05 steps
         rate = r
-        UserDefaults.standard.set(r, forKey: "rate")
+        if forShow, let ep = current, let id = Store.shared.show(of: ep)?.id {
+            UserDefaults.standard.set(r, forKey: "speed-show-\(id)")
+        } else {
+            UserDefaults.standard.set(r, forKey: "rate")
+        }
         if isPlaying { player.rate = r }
+        updateNowPlaying()
+    }
+
+    func clearShowRate() {
+        guard let ep = current, let id = Store.shared.show(of: ep)?.id else { return }
+        UserDefaults.standard.removeObject(forKey: "speed-show-\(id)")
+        rate = defaultRate
+        if isPlaying { player.rate = rate }
         updateNowPlaying()
     }
 

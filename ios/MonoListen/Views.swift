@@ -70,36 +70,47 @@ struct EpisodeRow: View {
     @EnvironmentObject var player: Player
     let show: Show
     let episode: Episode
+    @State private var showDetail = false
 
     var body: some View {
-        Button {
-            player.play(episode)
-        } label: {
+        HStack(alignment: .top, spacing: 12) {
             HStack(alignment: .top, spacing: 12) {
                 Artwork(url: episode.imageURL ?? URL(string: show.image), size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(show.title).font(.caption).foregroundStyle(.secondary)
                     Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(3)
-                    HStack(spacing: 8) {
-                        Text(minutes(episode.duration))
-                        if let size = episode.size { Text(bytes(Int64(size))) }
-                        if episode.adMinutes > 0.05 {
-                            Text("\(String(format: "%.1f", episode.adMinutes)) min of ads cut")
-                        }
+                    if !episode.description.isEmpty {
+                        Text(episode.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    HStack(spacing: 6) {
+                        Text([shortDate(episode.published), minutes(episode.duration),
+                              episode.size.map { bytes(Int64($0)) } ?? "",
+                              episode.adMinutes > 0.05 ? String(format: "%.1f min ads cut", episode.adMinutes) : "",
+                              episode.played ? "Played" : ""]
+                                .filter { !$0.isEmpty }.joined(separator: " · "))
                         if episode.keep { Image(systemName: "pin.fill") }
-                        if episode.played { Text("Played") }
                     }
                     .font(.caption).foregroundStyle(.secondary)
                     downloadState
                 }
                 Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture { player.play(episode) }
+            .accessibilityAddTraits(.isButton)
+            VStack(spacing: 10) {
+                Button { showDetail = true } label: {
+                    Image(systemName: "info.circle").font(.title3).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Episode details")
                 if player.current?.id == episode.id {
                     Image(systemName: player.isPlaying ? "speaker.wave.2.fill" : "pause.fill")
                         .foregroundStyle(.tint)
                 }
             }
         }
-        .buttonStyle(.plain)
+        .sheet(isPresented: $showDetail) { EpisodeDetailView(episode: episode, showTitle: show.title) }
         .swipeActions(edge: .trailing) {
             Button("Played") { Task { await store.markPlayed(episode) } }.tint(.green)
         }
@@ -133,16 +144,22 @@ struct CatalogRow: View {
     let action: String
     let icon: String
     @State private var asked = false
+    @State private var showDetail = false
 
     var body: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(episode.title).font(.subheadline).lineLimit(2)
+                if !episode.description.isEmpty {
+                    Text(episode.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
                 Text([shortDate(episode.published), minutes(episode.duration),
                       episode.size.map { bytes(Int64($0)) } ?? "", episode.played ? "Played" : ""]
                         .filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            .contentShape(Rectangle())
+            .onTapGesture { showDetail = true }
             Spacer()
             Button {
                 asked = true
@@ -153,6 +170,134 @@ struct CatalogRow: View {
             .buttonStyle(.borderless)
             .disabled(asked)
             .accessibilityLabel(action)
+        }
+        .sheet(isPresented: $showDetail) {
+            EpisodeDetailView(episode: episode, showTitle: store.show(of: episode)?.title ?? "")
+        }
+    }
+}
+
+// MARK: - Episode details
+
+struct EpisodeDetailView: View {
+    @EnvironmentObject var store: Store
+    @EnvironmentObject var player: Player
+    @Environment(\.dismiss) var dismiss
+    let episode: Episode
+    let showTitle: String
+    @State private var description: String?
+    @State private var reporting = false
+    @State private var requested = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 14) {
+                        Artwork(url: episode.imageURL ?? URL(string: store.show(of: episode)?.image ?? ""), size: 88)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(showTitle).font(.caption).foregroundStyle(.secondary)
+                            Text(episode.title).font(.headline)
+                        }
+                    }
+                    Text([shortDate(episode.published), minutes(episode.duration),
+                          episode.size.map { bytes(Int64($0)) } ?? "",
+                          episode.adMinutes > 0.05 ? String(format: "%.1f min of ads cut", episode.adMinutes) : ""]
+                            .filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(.footnote).foregroundStyle(.secondary)
+                    actionButton
+                    Divider()
+                    if let description {
+                        Text(description.isEmpty ? "No description." : description)
+                            .font(.callout).textSelection(.enabled)
+                    } else {
+                        ProgressView()
+                    }
+                    Button { reporting = true } label: {
+                        Label("Report a problem with this episode", systemImage: "flag")
+                    }
+                    .font(.footnote)
+                    .padding(.top, 8)
+                }
+                .padding()
+            }
+            .toolbar { Button("Done") { dismiss() } }
+            .sheet(isPresented: $reporting) { ReportView(episode: episode, position: nil) }
+            .task {
+                description = episode.description
+                if let d = try? await API.episodeDetail(episode.id) { description = d.description }
+            }
+        }
+    }
+
+    @ViewBuilder var actionButton: some View {
+        if episode.status == "done" && store.local.contains(episode.id) {
+            Button { player.play(episode); dismiss() } label: {
+                Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
+            }.buttonStyle(.borderedProminent)
+        } else if episode.status == "done" || episode.status == "skipped" {
+            Button {
+                requested = true
+                Task { await store.redownload(episode) }
+            } label: {
+                Label(requested ? "Requested" : (episode.status == "done" && (episode.on_mac ?? false)
+                                                 ? "Download" : "Cut & download"),
+                      systemImage: requested ? "checkmark" : "arrow.down.circle")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(requested)
+        }
+    }
+}
+
+// MARK: - Report a problem
+
+struct ReportView: View {
+    @Environment(\.dismiss) var dismiss
+    let episode: Episode?
+    let position: Double?
+    @State private var text = ""
+    @State private var sending = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if let episode {
+                    Section("Episode") {
+                        Text(episode.title).font(.footnote)
+                        if let position { Text("At \(clock(position))").font(.footnote).foregroundStyle(.secondary) }
+                    }
+                }
+                Section {
+                    TextEditor(text: $text).frame(minHeight: 140)
+                } header: {
+                    Text("What went wrong?")
+                } footer: {
+                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your Mac and listed on its status page.")
+                }
+                if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+            }
+            .navigationTitle("Report a problem")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sending ? "Sending..." : "Send") {
+                        sending = true
+                        Task {
+                            do {
+                                try await API.report(text, episodeID: episode?.id, position: position)
+                                dismiss()
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                            sending = false
+                        }
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                }
+            }
         }
     }
 }
@@ -519,7 +664,7 @@ struct InstructionsView: View {
             } header: {
                 Text("For \(show.title)")
             } footer: {
-                Text("Plain English. Examples: \"Keep ads for Brand X.\" \"Keep the host's own Patreon plugs.\" \"Also cut the listener mail segment.\" Applies to new episodes; swipe right on an episode and tap Re-cut to apply it to one you already have.")
+                Text("Which ads to keep or cut, in plain English. Examples: \"Keep ads for Brand X.\" \"Keep the host's own Patreon plugs.\" Only ads are ever cut. Applies to new episodes; swipe right on an episode and tap Re-cut to apply it to one you already have.")
             }
             Button {
                 saving = true
@@ -555,6 +700,7 @@ struct SettingsView: View {
     @State private var action = "wait"
     @State private var macDays = 14
     @State private var loaded = false
+    @State private var reporting = false
 
     var body: some View {
         Form {
@@ -594,7 +740,11 @@ struct SettingsView: View {
             } else {
                 Text("Can't reach your Mac.")
             }
+            Section {
+                Button { reporting = true } label: { Label("Report a problem", systemImage: "flag") }
+            }
         }
+        .sheet(isPresented: $reporting) { ReportView(episode: nil, position: nil) }
         .navigationTitle("Settings")
         .onAppear { load() }
         .onChange(of: store.settings) { _, _ in load() }
@@ -649,6 +799,8 @@ struct PlayerView: View {
     @EnvironmentObject var player: Player
     @EnvironmentObject var store: Store
     @State private var scrub: Double?
+    @State private var reporting = false
+    @State private var speedSheet = false
 
     var body: some View {
         if let ep = player.current {
@@ -682,19 +834,107 @@ struct PlayerView: View {
                     Button { player.skip(30) } label: { Image(systemName: "goforward.30") }
                 }
                 .font(.title)
-                Menu {
-                    ForEach([1.0, 1.25, 1.5, 1.75, 2.0, 2.5], id: \.self) { r in
-                        Button("\(r, specifier: "%g")x") { player.setRate(Float(r)) }
-                    }
-                } label: {
-                    Text("\(Double(player.rate), specifier: "%g")x").font(.headline)
-                        .padding(.horizontal, 14).padding(.vertical, 6)
+                Button { speedSheet = true } label: {
+                    Text(speedLabel(player.rate)).font(.headline.monospacedDigit())
+                        .contentTransition(.numericText(value: Double(player.rate)))
+                        .padding(.horizontal, 16).padding(.vertical, 7)
                         .background(.quaternary, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                Button { reporting = true } label: {
+                    Label("Report a problem", systemImage: "flag")
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
                 Spacer()
+            }
+            .sheet(isPresented: $reporting) { ReportView(episode: ep, position: player.position) }
+            .sheet(isPresented: $speedSheet) {
+                SpeedSheet(showTitle: store.show(of: ep)?.title ?? "this show")
+                    .presentationDetents([.height(360)])
+                    .presentationDragIndicator(.visible)
             }
         }
     }
+}
+
+// MARK: - Speed
+
+struct SpeedSheet: View {
+    @EnvironmentObject var player: Player
+    @EnvironmentObject var store: Store
+    let showTitle: String
+    @State private var forShow = true
+    @State private var value: Double = 1
+
+    private let presets: [Double] = [1.0, 1.2, 1.5, 1.8, 2.0]
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Text(speedLabel(Float(value)))
+                .font(.system(size: 48, weight: .semibold, design: .rounded).monospacedDigit())
+                .contentTransition(.numericText(value: value))
+                .animation(.snappy(duration: 0.2), value: value)
+                .padding(.top, 24)
+            HStack(spacing: 16) {
+                stepButton("minus", -0.1)
+                Slider(value: $value, in: 0.5...3.0, step: 0.05)
+                stepButton("plus", 0.1)
+            }
+            .padding(.horizontal)
+            HStack(spacing: 8) {
+                ForEach(presets, id: \.self) { p in
+                    Button { set(p) } label: {
+                        Text(speedLabel(Float(p))).font(.subheadline.weight(.medium).monospacedDigit())
+                            .frame(maxWidth: .infinity).padding(.vertical, 8)
+                            .background(abs(value - p) < 0.001 ? AnyShapeStyle(.tint) : AnyShapeStyle(.quaternary),
+                                        in: Capsule())
+                            .foregroundStyle(abs(value - p) < 0.001 ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            Picker("Apply to", selection: $forShow) {
+                Text("Just \(showTitle)").tag(true)
+                Text("All shows").tag(false)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            Spacer()
+        }
+        .sensoryFeedback(.selection, trigger: value)
+        .onAppear {
+            value = Double(player.rate)
+            forShow = player.current.flatMap { store.show(of: $0) }.flatMap { player.showRate($0.id) } != nil
+        }
+        .onChange(of: value) { _, v in player.setRate(Float(v), forShow: forShow) }
+        .onChange(of: forShow) { _, v in
+            if v { player.setRate(Float(value), forShow: true) } else {
+                player.clearShowRate()
+                player.setRate(Float(value), forShow: false)
+            }
+        }
+    }
+
+    func set(_ v: Double) {
+        withAnimation(.snappy(duration: 0.2)) { value = min(3.0, max(0.5, (v * 20).rounded() / 20)) }
+    }
+
+    func stepButton(_ icon: String, _ delta: Double) -> some View {
+        Button { set(value + delta) } label: {
+            Image(systemName: icon).font(.headline).frame(width: 40, height: 40)
+                .background(.quaternary, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+    }
+}
+
+func speedLabel(_ r: Float) -> String {
+    let s = String(format: "%.2f", r)
+    let trimmed = s.hasSuffix("0") ? String(s.dropLast()) : s
+    return (trimmed.hasSuffix(".0") ? String(trimmed.dropLast(2)) : trimmed) + "x"
 }
 
 // MARK: - Helpers

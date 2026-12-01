@@ -5,19 +5,15 @@ Add ideas anywhere below. Mark finished items with [x].
 ## App
 
 - [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
-- [ ] Playback speed options like Apple Podcasts: a default speed, a per-show speed that overrides it, and finer steps. Possibly also voice boost and trimming silence.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
 - [ ] Volume boost / voice clarity for quiet guests.
-- [ ] Notifications when a new cut episode is ready.
 
-- [ ] Narrow special instructions to ads only: remove the option to ask the cutter to cut non-ad content (the "requested" cut type, e.g. "cut the intro"). Instructions should only say which ads to keep or cut.
-- [ ] "Report a problem" button in the app (e.g. in Settings or on an episode), to flag a missed ad, a bad cut, or a bug.
-
-- [ ] More info on each episode: release date on every row, and the episode description from the feed (a short preview in the list, the full text on an episode detail screen). The Mac already stores both.
 
 - [ ] Performance pass: make the app faster and smoother (lighter episode lists for big back catalogs, quicker launch, caching artwork) and speed up cutting where possible.
+
+- [ ] Mac app: a MacBook version of Mono-Listen to browse, listen and manage shows, once the PC is the server (the Mac then becomes just another player, like the iPhone).
 
 ## Server
 
@@ -58,3 +54,8 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Auto-download new episodes on/off per show
 - [x] Cancel cuts on the Mac and downloads to the phone
 - [x] Episode order per show (newest or oldest first)
+- [x] Release date and description on every episode, plus an episode details screen
+- [x] Speed per show (or for all shows) with 0.05x steps, presets, and a smooth speed sheet
+- [x] Special instructions are ads-only (no cutting of non-ad content)
+- [x] Report a problem (from the player, an episode's details, or Settings); reports listed on the Mac's status page
+- [x] Notification when a new cut episode finishes downloading
