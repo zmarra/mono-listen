@@ -20,6 +20,8 @@ Add ideas anywhere below. Mark finished items with [x].
   - admin-only settings in the same app, shown only to my account once user accounts exist, or
   - a small separate admin app, if the first two aren't enough.
 
+- [ ] Smart Up Next order: rank by what you actually listen to, not just release date. Simple version: give each show a score from your recent listening (e.g. share of its last few episodes you finished, recent plays count more), then sort Up Next by show score with newer episodes breaking ties, so a new episode of a show you always finish beats a newer one from a show you skip. Keep a "Newest first" option.
+
 ## Server
 
 - [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
