@@ -15,6 +15,8 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] Narrow special instructions to ads only: remove the option to ask the cutter to cut non-ad content (the "requested" cut type, e.g. "cut the intro"). Instructions should only say which ads to keep or cut.
 - [ ] "Report a problem" button in the app (e.g. in Settings or on an episode), to flag a missed ad, a bad cut, or a bug.
 
+- [ ] More info on each episode: release date on every row, and the episode description from the feed (a short preview in the list, the full text on an episode detail screen). The Mac already stores both.
+
 - [ ] Performance pass: make the app faster and smoother (lighter episode lists for big back catalogs, quicker launch, caching artwork) and speed up cutting where possible.
 
 ## Server
