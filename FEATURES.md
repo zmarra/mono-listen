@@ -31,6 +31,10 @@ Add ideas anywhere below. Mark finished items with [x].
   - The nightly app reinstall still needs a Mac with Xcode (free Apple ID), so the MacBook would still have to reach the phone once a week. The $99 account with TestFlight would remove that.
   - The hotspot guard and Tailscale both work on Windows, but the hotspot check needs a Windows version.
 
+## Project
+
+- [ ] Put Mono-Listen on GitHub as a proper project: a private repo (it handles other people's audio and holds a server token, so private is safer), with a README, issues for the roadmap items, and the secrets (.env, ios/Shared/Config.swift) kept out as they already are. The local git history (all work so far) would go up as-is.
+
 ## Sharing with other people
 
 - [ ] Make it usable by others. Goal: go through the full app development process, even if it never reaches the App Store (Apple would likely reject an ad-cutting app). Steps:
