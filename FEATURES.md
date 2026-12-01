@@ -15,8 +15,10 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Mac app: a MacBook version of Mono-Listen to browse, listen and manage shows, once the PC is the server (the Mac then becomes just another player, like the iPhone).
 
-- [ ] Remove the "Keep audio on the Mac" option from the app's Settings (the Mac manages its own storage).
-- [ ] Users shouldn't choose their monthly Claude budget: show it read-only in the app, set only by the owner (on the Mac).
+- [ ] Owner controls, separate from the user app: take "Keep audio on the Mac" and the monthly Claude budget out of the app's Settings (users see the budget read-only at most), but keep them adjustable for me. Options, simplest first:
+  - an admin section on the Mac's existing status web page (works from any browser over Tailscale), or
+  - admin-only settings in the same app, shown only to my account once user accounts exist, or
+  - a small separate admin app, if the first two aren't enough.
 
 ## Server
 
