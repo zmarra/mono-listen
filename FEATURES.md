@@ -15,6 +15,9 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Mac app: a MacBook version of Mono-Listen to browse, listen and manage shows, once the PC is the server (the Mac then becomes just another player, like the iPhone).
 
+- [ ] Remove the "Keep audio on the Mac" option from the app's Settings (the Mac manages its own storage).
+- [ ] Users shouldn't choose their monthly Claude budget: show it read-only in the app, set only by the owner (on the Mac).
+
 ## Server
 
 - [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
