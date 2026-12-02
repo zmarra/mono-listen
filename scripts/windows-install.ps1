@@ -5,7 +5,10 @@
 $ErrorActionPreference = "Stop"
 $app = Split-Path -Parent $PSScriptRoot
 $py = Join-Path $app ".venv\Scripts\python.exe"
-$log = Join-Path $env:USERPROFILE "MonoListen\data\task.log"
+$dataLine = Get-Content (Join-Path $app ".env") | Where-Object { $_ -like "MONOLISTEN_DATA=*" } | Select-Object -First 1
+$data = if ($dataLine) { $dataLine.Substring(16) } else { Join-Path $env:USERPROFILE "MonoListen-data" }
+New-Item -ItemType Directory -Force $data | Out-Null
+$log = Join-Path $data "task.log"
 
 $action = New-ScheduledTaskAction -Execute "cmd.exe" `
   -Argument "/c `"`"$py`" -m monolisten.server >> `"$log`" 2>&1`"" -WorkingDirectory $app
