@@ -757,6 +757,8 @@ struct SettingsView: View {
             }
             Section {
                 Button { reporting = true } label: { Label("Report a problem", systemImage: "flag") }
+            } footer: {
+                Text(versionText).frame(maxWidth: .infinity).padding(.top, 12)
             }
         }
         .sheet(isPresented: $reporting) { ReportView(episode: nil, position: nil) }
@@ -768,6 +770,13 @@ struct SettingsView: View {
         .onChange(of: skipFwd) { _, _ in player.refreshSkipIntervals() }
         .onChange(of: skipBack) { _, _ in player.refreshSkipIntervals() }
         .onChange(of: macDays) { _, v in save(["mac_keep_days": v]) }
+    }
+
+    var versionText: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        let server = store.settings?.server_version.map { " · server \($0)" } ?? ""
+        return "Mono-Listen \(v) (\(b)) pre-alpha\(server)"
     }
 
     func load() {

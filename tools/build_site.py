@@ -71,6 +71,7 @@ def build():
                                for n, items in todo.items() if items),
         "{{SHIPPED}}": "".join(item(*i) for i in reversed(done)),
         "{{LOG}}": "".join(f"<li><time>{d}</time><span>{html.escape(s)}</span></li>" for d, s in log),
+        "{{VERSION}}": (ROOT / "VERSION").read_text().strip(),
         "{{UPDATED}}": datetime.now(timezone.utc).strftime("%B %d, %Y").replace(" 0", " "),
     }
     if OUT.exists():

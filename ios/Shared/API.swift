@@ -14,6 +14,7 @@ struct AppSettings: Decodable, Equatable {
     let spent_total: Double
     let waiting_for_budget: Int
     let mac_storage_bytes: Int64
+    let server_version: String?
 }
 
 struct NetworkState: Decodable { let ok: Bool; let reason: String }

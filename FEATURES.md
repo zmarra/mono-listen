@@ -1,5 +1,7 @@
 # Mono-Listen feature wishlist
 
+Versioning: 0.x while it's a pre-alpha for me only; 1.0 when friends get it through TestFlight. Bump the minor version (0.2, 0.3, ...) for each batch of features, the patch version for fixes.
+
 Add ideas anywhere below. Mark finished items with [x].
 
 ## App

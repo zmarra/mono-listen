@@ -17,6 +17,8 @@ _hub = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) /
 if any(_hub.glob("models--*whisper*")):
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
+VERSION = (PROJECT_DIR / "VERSION").read_text().strip() if (PROJECT_DIR / "VERSION").exists() else "dev"
+
 DATA_DIR = Path(os.environ.get("MONOLISTEN_DATA", Path.home() / "MonoListen-data"))
 RAW = DATA_DIR / "raw"
 TRANSCRIPTS = DATA_DIR / "transcripts"

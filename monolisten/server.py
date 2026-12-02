@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Resp
 from feedgen.feed import FeedGenerator
 
 from . import library, network, sources
-from .common import CLEAN, DATA_DIR, PROJECT_DIR
+from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
 from .db import DEFAULTS, connect, get_setting, month_spend, now, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
@@ -76,7 +76,7 @@ async def lifespan(app):
     con.commit()
     t = threading.Thread(target=worker, args=(stop,), daemon=True)
     t.start()
-    log.info("Mono-Listen running on port %d", PORT)
+    log.info("Mono-Listen %s running on port %d", VERSION, PORT)
     yield
     stop.set()
 
@@ -338,6 +338,7 @@ def _settings(con) -> dict:
         "spent_total": round(con.execute("SELECT COALESCE(SUM(cost),0) FROM usage").fetchone()[0], 4),
         "waiting_for_budget": con.execute("SELECT COUNT(*) FROM episodes WHERE status='budget'").fetchone()[0],
         "mac_storage_bytes": sum(p.stat().st_size for p in CLEAN.glob("*.mp3")),
+        "server_version": VERSION,
     }
 
 
