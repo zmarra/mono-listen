@@ -37,6 +37,8 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] Sharper ad boundaries: cuts sometimes start a few seconds into the ad. Add a second, focused pass on the ~20 seconds around each cut (word-level timestamps, plus silence/music-change detection) to trim exactly where the ad starts and ends without losing show content. Cost: a second small Claude call per ad break, roughly doubling the ~0.3 cents per episode, so still well under a cent.
 - [ ] Smoother, clearer cuts: a short spoken or soft tone marker at each cut (e.g. "48 seconds of ads skipped"), or a gentler crossfade, so jumps don't sound abrupt. Could be an option per show.
 
+- [ ] One home for all spoken audio (not music): audiobooks you own as DRM-free files (MP3/M4B, e.g. from Libro.fm) with chapters and long-term resume, plus other spoken formats like lectures, talks and saved articles read aloud. Same library, player and per-show settings. (DRM-protected stores like Audible are out of scope.)
+
 ## Server
 
 
