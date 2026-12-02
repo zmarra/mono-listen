@@ -30,7 +30,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Professional, neutral wording throughout the app: no examples or text that point to particular shows or the owner's listening habits. (In-app examples already changed to "Brand X".)
 
-- [ ] Remove special instructions entirely (per show and on the Add screen): the app's only job is removing ads, so users don't give the ad cutter requests. Keep the per-show "Cut ads" on/off switch.
+- [ ] Remove special instructions entirely (per show and on the Add screen): the app's only job is removing ads, so users don't give the ad cutter requests. Keep the per-show "Cut ads" on/off switch; problems with cuts go through Report a problem instead.
 
 - [ ] Sharper ad boundaries: cuts sometimes start a few seconds into the ad. Add a second, focused pass on the ~20 seconds around each cut (word-level timestamps, plus silence/music-change detection) to trim exactly where the ad starts and ends without losing show content. Cost: a second small Claude call per ad break, roughly doubling the ~0.3 cents per episode, so still well under a cent.
 - [ ] Smoother, clearer cuts: a short spoken or soft tone marker at each cut (e.g. "48 seconds of ads skipped"), or a gentler crossfade, so jumps don't sound abrupt. Could be an option per show.
