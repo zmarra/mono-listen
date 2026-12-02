@@ -28,10 +28,6 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## Server
 
-- [ ] Move the server to the spare Windows PC laptop, running 24/7, so the MacBook can sleep or be away. Notes:
-  - Need the PC's specs first (CPU, GPU, RAM). Whisper is fast on the Mac's M1 Max; on a PC it's fast only with an NVIDIA GPU, otherwise slow but workable, or use a paid transcription API.
-  - The nightly app reinstall still needs a Mac with Xcode (free Apple ID), so the MacBook would still have to reach the phone once a week. The $99 account with TestFlight would remove that.
-  - The hotspot guard and Tailscale both work on Windows, but the hotspot check needs a Windows version.
 
 ## Project
 
@@ -75,3 +71,4 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Report a problem (from the player, an episode's details, or Settings); reports listed on the Mac's status page
 - [x] Notification when a new cut episode finishes downloading
 - [x] Car steering-wheel / headphone next and previous buttons skip forward and back; skip lengths are a setting
+- [x] Server moved to the Windows PC laptop (RTX 4060 GPU Whisper), running 24/7; the Mac only does the nightly app reinstall

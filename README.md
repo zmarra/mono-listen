@@ -48,6 +48,14 @@ The server creates `MONOLISTEN_TOKEN` in `.env` on first run; every URL starts w
 Needs ffmpeg, and deno for YouTube. Audio, transcripts and the database live in
 `MONOLISTEN_DATA` (default `~/MonoListen-data`), outside the repo.
 
+### On Windows (24/7 server)
+
+    winget install Gyan.FFmpeg DenoLand.Deno      # plus uv: irm https://astral.sh/uv/install.ps1 | iex
+    uv sync                                        # faster-whisper + CUDA 12 / cuDNN 9 wheels
+    scripts\windows-install.ps1                    # admin: start at boot, Tailscale-only firewall rule, no sleep on AC
+
+Whisper runs on an NVIDIA GPU (about 4 minutes per hour of audio on an RTX 4060 laptop GPU).
+
 ## iPhone app
 
     cp ios/Shared/Config.example.swift.txt ios/Shared/Config.swift   # set the server URL with token
