@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mono-Listen, podcasts without the ads</title>
+<meta name="description" content="A personal podcast and video player. A home server finds and cuts the ads, and an iPhone app plays the clean episodes.">
+<meta name="theme-color" content="#16183a">
+<meta property="og:title" content="Mono-Listen">
+<meta property="og:description" content="Podcasts and videos without the ads. Cut at home, played on your iPhone.">
+<meta property="og:image" content="https://zmarra.github.io/mono-listen/icon.png">
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script src="wave.js" defer></script>
+</head>
+<body>
+<header class="hero">
+  <nav class="nav" aria-label="Site">
+    <a class="brand" href="./"><img src="icon.png" alt="">Mono-Listen</a>
+    <div class="links"><a href="roadmap.html">Roadmap</a><a href="https://github.com/zmarra/mono-listen">GitHub</a></div>
+  </nav>
+  <div class="hero-copy">
+    <img class="app-icon" src="icon.png" width="112" height="112" alt="Mono-Listen app icon">
+    <h1>Mono-Listen</h1>
+    <p class="tagline">Podcasts and videos without the ads. A computer at home finds and cuts them; your iPhone just plays the clean episode.</p>
+    <canvas class="wave" id="wave" aria-label="A waveform with the ad section removed"></canvas>
+    <div class="cta">
+      <a class="button primary" href="https://github.com/zmarra/mono-listen">View the source</a>
+      <a class="button ghost" href="roadmap.html">Roadmap and progress</a>
+    </div>
+    <p class="note">A personal project. Not on the App Store.</p>
+  </div>
+</header>
+
+<main>
+  <section>
+    <p class="eyebrow">How it works</p>
+    <h2>Four steps, all on your own hardware.</h2>
+    <p class="lede">Subscriptions live on a small server at home. New episodes are processed in the background and wait on your phone, ready to play.</p>
+    <ol class="steps">
+      <li><h3>Subscribe</h3><p>Podcast feeds, Apple Podcasts links, YouTube and Rumble channels, or a single episode from the Share sheet.</p></li>
+      <li><h3>Transcribe</h3><p>Whisper turns each episode into text with word-level timestamps, on the home computer's GPU. No audio leaves the house.</p></li>
+      <li><h3>Find the ads</h3><p>Claude reads the transcript and marks sponsor reads, inserted spots and promos. About a third of a cent per episode.</p></li>
+      <li><h3>Listen clean</h3><p>ffmpeg cuts the ads on word boundaries, and the app downloads the result over a private network.</p></li>
+    </ol>
+  </section>
+
+  <section>
+    <p class="eyebrow">Features</p>
+    <h2>A real player, not just a filter.</h2>
+    <div class="features">
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 6h16M4 12h10M4 18h7"/></svg>
+        <h3>Every episode, sorted</h3><p>Each show lists its whole catalog: on your phone, cut and ready, or not cut yet. Tap to get any of them.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
+        <h3>Speed per show</h3><p>Fine 0.05x steps, remembered for each show, with a smooth sheet and haptic ticks.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 17h14M7 17l2-6h6l2 6M9 11l1-4h4l1 4"/></svg>
+        <h3>Car and lock screen</h3><p>Steering-wheel and headphone buttons skip forward and back by your chosen interval.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 9a13 13 0 0 1 18 0M6 12.5a8 8 0 0 1 12 0M9.5 16a3 3 0 0 1 5 0"/><path d="M4 4l16 16"/></svg>
+        <h3>Never on a hotspot</h3><p>The server pauses on metered connections, and the phone downloads on Wi-Fi only.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 12h8M12 9v6"/></svg>
+        <h3>A spending cap</h3><p>A monthly budget for ad detection, with spend tracked per episode. When it runs out, episodes wait.</p></div>
+      <div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 7h12l-1 12H7L6 7zM9 7V5h6v2"/></svg>
+        <h3>Tidies itself</h3><p>Finished episodes clear from the phone on your schedule, and the server prunes old audio.</p></div>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Progress</p>
+    <h2>Built in the open.</h2>
+    <p class="lede">The roadmap below is generated from the repository on every change.</p>
+    <div class="progress-card">
+      <div class="bar"><span style="width: {{PCT}}%"></span></div>
+      <div class="stats"><div><b>{{DONE}}</b><span>shipped</span></div><div><b>{{TODO}}</b><span>on the roadmap</span></div><div><b>{{COMMITS}}</b><span>commits</span></div></div>
+      <ul class="next">{{NEXT}}</ul>
+      <p style="margin:1.2rem 0 0"><a href="roadmap.html">See the full roadmap and changelog →</a></p>
+    </div>
+  </section>
+
+  <section>
+    <p class="eyebrow">Personal use</p>
+    <h2>Made for one listener.</h2>
+    <div class="personal">
+      <div><h3>Nothing is shared</h3><p>Episodes are processed for the owner's own listening. Nothing is hosted, published or redistributed.</p></div>
+      <div><h3>Support the shows</h3><p>Ads pay for the shows you love. If you skip them, consider a membership, Patreon or merch instead.</p></div>
+      <div><h3>Private network</h3><p>The phone reaches the home server over Tailscale. No public endpoint, no account, no analytics.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <img src="icon.png" alt="">
+  <nav aria-label="Project">
+    <a href="roadmap.html">Roadmap</a>
+    <a href="https://github.com/zmarra/mono-listen">Source on GitHub</a>
+    <a href="https://github.com/zmarra/mono-listen/blob/main/README.md">Setup guide</a>
+  </nav>
+  <p>Built with AI-assisted tools. Not affiliated with any podcast, platform or Anthropic. Updated {{UPDATED}}.</p>
+</footer>
+</body>
+</html>

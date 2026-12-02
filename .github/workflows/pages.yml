@@ -2,7 +2,7 @@ name: Project page
 on:
   push:
     branches: [main]
-    paths: [FEATURES.md, tools/build_site.py, .github/workflows/pages.yml]
+    paths: [FEATURES.md, web/**, tools/build_site.py, .github/workflows/pages.yml]
   workflow_dispatch:
 permissions:
   contents: read

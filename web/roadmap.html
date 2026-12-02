@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mono-Listen roadmap</title>
+<meta name="theme-color" content="#16183a">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="page-head">
+  <nav class="nav" aria-label="Site">
+    <a class="brand" href="./"><img src="icon.png" alt="">Mono-Listen</a>
+    <div class="links"><a href="./">Home</a><a href="https://github.com/zmarra/mono-listen">GitHub</a></div>
+  </nav>
+  <h1>Roadmap</h1>
+  <p>{{DONE}} shipped, {{TODO}} planned. Generated from FEATURES.md and the commit history.</p>
+  <div class="bar" style="max-width:28rem;margin:1.6rem auto 0"><span style="width: {{PCT}}%"></span></div>
+</header>
+<main>
+  <section style="padding-top:2rem">
+    <p class="eyebrow">Planned</p>
+    {{ROADMAP}}
+  </section>
+  <section>
+    <p class="eyebrow">Shipped</p>
+    <ul class="items">{{SHIPPED}}</ul>
+  </section>
+  <section>
+    <p class="eyebrow">Recent changes</p>
+    <ol class="log">{{LOG}}</ol>
+  </section>
+</main>
+<footer>
+  <img src="icon.png" alt="">
+  <nav aria-label="Project"><a href="./">Home</a><a href="https://github.com/zmarra/mono-listen">Source on GitHub</a></nav>
+  <p>Updated {{UPDATED}}.</p>
+</footer>
+</body>
+</html>
