@@ -7,7 +7,6 @@ Add ideas anywhere below. Mark finished items with [x].
 ## App
 
 - [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the Mono-Listen server").
-- [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
@@ -53,6 +52,12 @@ Add ideas anywhere below. Mark finished items with [x].
   - Simple per-user accounts, so each person sees only their own shows, settings and budget.
   - Modest cost and load planning for a handful of users: Claude cost is about $0.003 per episode with Haiku, so a per-user monthly cap of a few dollars is plenty; the Mac (or PC) can handle a few people's shows.
   - Gather feedback from testers: TestFlight's built-in screenshot feedback, the in-app "Report a problem" button, and a short check-in with each tester. Collect it in one place and feed it back into this list.
+
+## Someday
+
+Ideas for much later, not on the active roadmap.
+
+- [ ] Ask a question about an episode: chat over its transcript ("what did they say about X?", "summarize the second half"). The server already keeps every transcript.
 
 ## Done
 

@@ -55,6 +55,7 @@ def headline(text: str) -> str:
 def build():
     sections = parse_features()
     done = [i for items in sections.values() for i in items if i[0]]
+    someday = [i for i in sections.pop("Someday", []) if not i[0]]
     todo = {n: [i for i in items if not i[0]] for n, items in sections.items()}
     n_todo = sum(len(v) for v in todo.values())
     total = len(done) + n_todo
@@ -68,7 +69,9 @@ def build():
                             for t in [i[1] for i in todo.get("App", [])][:4]),
         "{{ROADMAP}}": "".join(f'<div class="group"><h3>{html.escape(n)}</h3><ul class="items">'
                                f'{"".join(item(*i) for i in items)}</ul></div>'
-                               for n, items in todo.items() if items),
+                               for n, items in todo.items() if items)
+                       + (f'<div class="group"><h3>Someday</h3><ul class="items">'
+                          f'{"".join(item(*i) for i in someday)}</ul></div>' if someday else ""),
         "{{SHIPPED}}": "".join(item(*i) for i in reversed(done)),
         "{{LOG}}": "".join(f"<li><time>{d}</time><span>{html.escape(s)}</span></li>" for d, s in log),
         "{{VERSION}}": (ROOT / "VERSION").read_text().strip(),
