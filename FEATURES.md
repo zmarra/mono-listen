@@ -26,6 +26,8 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Tip button next to the Claude spend in Settings, linking to my Venmo (@zmarra, venmo.com/u/zmarra). Label ideas: "Chip in for the AI costs", "Support Mono-Listen", "Buy me a coffee". (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
 
+- [ ] Episode info (i) button on the Now Playing screen too, not just in the episode lists: opens the same details sheet (description, date, length, ads cut).
+
 ## Server
 
 
