@@ -51,7 +51,9 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] Make it usable by others. Goal: go through the full app development process, even if it never reaches the App Store (Apple would likely reject an ad-cutting app). Steps:
   - Get the $99 Apple Developer account and hand out the app through TestFlight as internal testers only: add a handful of friends and family to the App Store Connect team (up to 100 allowed), which needs no Apple review. No external TestFlight, no App Store. Installs are by invite, no cable, and builds last 90 days.
   - Move off Tailscale to a public, secured server address (on the Mac or a cheap cloud server), with HTTPS.
-  - Simple per-user accounts, so each person sees only their own shows, settings and budget.
+  - Simple per-user accounts, so each person sees only their own shows, settings and budget. Login is a single key, the person's name plus four random digits (e.g. Name1234), no password. Four digits are easy to guess once the server is public, so add rate limiting on login attempts or use a longer random part.
+  - Admin page for me: list users, create and revoke login keys, set each user's monthly Claude spend cap, and see their spend.
+  - Default limit of 2 auto-downloaded shows per user to keep costs down (one-off episodes still allowed), which I can raise per person, e.g. for friends who chip in via Venmo.
   - Modest cost and load planning for a handful of users: Claude cost is about $0.003 per episode with Haiku, so a per-user monthly cap of a few dollars is plenty; the Mac (or PC) can handle a few people's shows.
   - Gather feedback from testers: TestFlight's built-in screenshot feedback, the in-app "Report a problem" button, and a short check-in with each tester. Collect it in one place and feed it back into this list.
 
