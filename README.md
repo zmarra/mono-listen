@@ -1,8 +1,28 @@
 # Mono-Listen
 
-A personal, ad-free podcast and video player. A small server cuts the ads out of
-podcasts, YouTube and Rumble episodes, and an iPhone app downloads and plays the
-clean files. Private project; not on the App Store.
+A personal, ad-free podcast and video player. A small home server cuts the ads out of
+podcast, YouTube and Rumble episodes, and an iPhone app downloads and plays the clean
+files. A hobby project for learning the whole app-building process; not on the App Store.
+
+## Features
+
+- Subscribe to podcasts (RSS or Apple Podcasts links), YouTube channels and Rumble channels,
+  or add single episodes from the iPhone Share sheet.
+- Local transcription with Whisper large-v3-turbo (Apple Silicon or NVIDIA GPU), ad detection
+  with Claude Haiku (about a third of a cent per episode), clean cuts with ffmpeg. YouTube
+  also uses SponsorBlock's crowd-sourced segments.
+- Per-show settings: cut ads or not, which ads to keep ("keep ads for X"), auto-download,
+  how long to keep episodes, episode order, playback speed.
+- Every episode of a show listed in three groups: on the phone, cut on the server, not cut yet.
+- Monthly Claude spending cap, and the server never downloads over a phone hotspot.
+- SwiftUI player with resume, per-show speed, lock-screen and car controls, dark mode.
+
+## Please note
+
+This is for personal listening. Ads pay for the shows you like: if you use something like
+this, consider supporting creators directly (Patreon, memberships, merch). Downloading from
+YouTube or Rumble may be against their terms of service. Not affiliated with any podcast,
+platform or Anthropic.
 
 ## How it works
 
