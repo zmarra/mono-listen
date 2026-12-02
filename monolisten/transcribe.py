@@ -19,6 +19,20 @@ else:
 _fw_model = None
 
 
+def _add_cuda_dlls() -> None:
+    """On Windows, let CTranslate2 find the CUDA/cuDNN DLLs installed by the nvidia-* wheels."""
+    import os
+    import site
+    for sp in site.getsitepackages():
+        nv = os.path.join(sp, "nvidia")
+        if os.path.isdir(nv):
+            for lib in os.listdir(nv):
+                b = os.path.join(nv, lib, "bin")
+                if os.path.isdir(b):
+                    os.add_dll_directory(b)
+                    os.environ["PATH"] = b + os.pathsep + os.environ.get("PATH", "")
+
+
 def _run_whisper(path: str) -> dict:
     """Returns {"language", "segments": [{start, end, text, words: [{word, start, end}]}]}."""
     if sys.platform == "darwin":
@@ -26,6 +40,7 @@ def _run_whisper(path: str) -> dict:
         return mlx_whisper.transcribe(path, path_or_hf_repo=MODEL, word_timestamps=True,
                                       condition_on_previous_text=False)
     global _fw_model
+    _add_cuda_dlls()
     from faster_whisper import WhisperModel
     if _fw_model is None:  # load once per server run; the GPU keeps it warm
         try:
