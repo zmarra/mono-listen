@@ -12,8 +12,10 @@ from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_DIR / ".env")
-# The Whisper model is already cached; don't ask Hugging Face for updates on every episode.
-os.environ.setdefault("HF_HUB_OFFLINE", "1")
+# Once the Whisper model is downloaded, don't ask Hugging Face for updates on every episode.
+_hub = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface")) / "hub"
+if any(_hub.glob("models--*whisper*")):
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
 
 DATA_DIR = Path(os.environ.get("MONOLISTEN_DATA", Path.home() / "MonoListen-data"))
 RAW = DATA_DIR / "raw"
