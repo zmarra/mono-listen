@@ -43,9 +43,13 @@ def _run_whisper(path: str) -> dict:
     _add_cuda_dlls()
     from faster_whisper import WhisperModel
     if _fw_model is None:  # load once per server run; the GPU keeps it warm
+        import logging
+        log = logging.getLogger("monolisten")
         try:
             _fw_model = WhisperModel(MODEL, device="cuda", compute_type="float16")
-        except Exception:
+            log.info("Whisper loaded on the GPU")
+        except Exception as e:
+            log.warning("Whisper GPU load failed (%s); using the CPU, which is much slower", e)
             _fw_model = WhisperModel(MODEL, device="cpu", compute_type="int8")
     # Decode with ffmpeg ourselves (16 kHz mono float), so we don't depend on PyAV versions.
     import subprocess
@@ -84,8 +88,11 @@ def transcribe(slug: str, force: bool = False) -> None:
                      "seconds_to_transcribe": round(time.time() - t0, 1),
                      "segments": segments})
     dur = segments[-1]["end"] if segments else 0
-    print(f"Transcribed {dur/60:.1f} min of audio in {(time.time()-t0)/60:.1f} min, "
-          f"{len(segments)} segments")
+    msg = (f"Transcribed {dur/60:.1f} min of audio in {(time.time()-t0)/60:.1f} min, "
+           f"{len(segments)} segments")
+    print(msg)
+    import logging
+    logging.getLogger("monolisten").info(msg)
 
 
 if __name__ == "__main__":
