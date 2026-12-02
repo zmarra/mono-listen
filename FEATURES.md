@@ -30,6 +30,8 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Professional, neutral wording throughout the app: no examples or text that point to particular shows or the owner's listening habits. (In-app examples already changed to "Brand X".)
 
+- [ ] Remove special instructions entirely (per show and on the Add screen): the app's only job is removing ads, so users don't give the ad cutter requests. Keep the per-show "Cut ads" on/off switch.
+
 ## Server
 
 
