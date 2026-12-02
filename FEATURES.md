@@ -4,6 +4,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## App
 
+- [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the Mono-Listen server").
 - [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
