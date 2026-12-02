@@ -28,6 +28,8 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Episode info (i) button on the Now Playing screen too, not just in the episode lists: opens the same details sheet (description, date, length, ads cut).
 
+- [ ] Professional, neutral wording throughout the app: no examples or text that point to particular shows or the owner's listening habits. (In-app examples already changed to "Brand X".)
+
 ## Server
 
 

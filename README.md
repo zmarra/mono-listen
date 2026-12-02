@@ -17,12 +17,20 @@ files. A hobby project for learning the whole app-building process; not on the A
 - Monthly Claude spending cap, and the server never downloads over a phone hotspot.
 - SwiftUI player with resume, per-show speed, lock-screen and car controls, dark mode.
 
-## Please note
+## Personal use only
 
-This is for personal listening. Ads pay for the shows you like: if you use something like
-this, consider supporting creators directly (Patreon, memberships, merch). Downloading from
-YouTube or Rumble may be against their terms of service. Not affiliated with any podcast,
-platform or Anthropic.
+Mono-Listen is a personal project. It processes audio only for its owner's own listening
+and does not redistribute, host or share anyone's content. Ads pay for the shows you like:
+if you build something like this, please support creators directly (Patreon, memberships,
+merch). Downloading from YouTube or Rumble may be against their terms of service. Not
+affiliated with any podcast, platform or Anthropic.
+
+## Development
+
+Progress and roadmap: see the [project page](https://zmarra.github.io/mono-listen/)
+(built automatically from [FEATURES.md](FEATURES.md) and the commit history).
+
+Built with AI-assisted tools (Claude) for coding, and Claude Haiku for ad detection.
 
 ## How it works
 
