@@ -10,7 +10,7 @@ $log = Join-Path $env:USERPROFILE "MonoListen\data\task.log"
 $action = New-ScheduledTaskAction -Execute "cmd.exe" `
   -Argument "/c `"`"$py`" -m monolisten.server >> `"$log`" 2>&1`"" -WorkingDirectory $app
 $trigger = New-ScheduledTaskTrigger -AtStartup
-$principal = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType S4U -RunLevel Highest
+$principal = New-ScheduledTaskPrincipal -UserId (whoami) -LogonType S4U -RunLevel Highest
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
   -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -StartWhenAvailable
 Register-ScheduledTask -TaskName "Mono-Listen server" -Action $action -Trigger $trigger `
