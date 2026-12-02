@@ -47,7 +47,13 @@ def _run_whisper(path: str) -> dict:
             _fw_model = WhisperModel(MODEL, device="cuda", compute_type="float16")
         except Exception:
             _fw_model = WhisperModel(MODEL, device="cpu", compute_type="int8")
-    segs, info = _fw_model.transcribe(path, word_timestamps=True,
+    # Decode with ffmpeg ourselves (16 kHz mono float), so we don't depend on PyAV versions.
+    import subprocess
+    import numpy as np
+    pcm = subprocess.run(["ffmpeg", "-v", "error", "-i", path, "-f", "f32le", "-ac", "1",
+                          "-ar", "16000", "-"], capture_output=True, check=True).stdout
+    audio = np.frombuffer(pcm, dtype=np.float32)
+    segs, info = _fw_model.transcribe(audio, word_timestamps=True,
                                       condition_on_previous_text=False, beam_size=1)
     out = []
     for s in segs:
