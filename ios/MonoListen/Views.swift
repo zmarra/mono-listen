@@ -701,6 +701,9 @@ struct SettingsView: View {
     @State private var macDays = 14
     @State private var loaded = false
     @State private var reporting = false
+    @AppStorage("skipForward") private var skipFwd: Double = 30
+    @AppStorage("skipBack") private var skipBack: Double = 15
+    @EnvironmentObject var player: Player
 
     var body: some View {
         Form {
@@ -741,6 +744,18 @@ struct SettingsView: View {
                 Text("Can't reach your Mac.")
             }
             Section {
+                Picker("Skip forward", selection: $skipFwd) {
+                    ForEach([10, 15, 30, 45, 60], id: \.self) { Text("\($0) seconds").tag(Double($0)) }
+                }
+                Picker("Skip back", selection: $skipBack) {
+                    ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) seconds").tag(Double($0)) }
+                }
+            } header: {
+                Text("Playback")
+            } footer: {
+                Text("Also used by the lock screen, headphones and your car's forward and back buttons.")
+            }
+            Section {
                 Button { reporting = true } label: { Label("Report a problem", systemImage: "flag") }
             }
         }
@@ -750,6 +765,8 @@ struct SettingsView: View {
         .onChange(of: store.settings) { _, _ in load() }
         .onChange(of: budget) { _, v in save(["monthly_budget": v]) }
         .onChange(of: action) { _, v in save(["budget_action": v]) }
+        .onChange(of: skipFwd) { _, _ in player.refreshSkipIntervals() }
+        .onChange(of: skipBack) { _, _ in player.refreshSkipIntervals() }
         .onChange(of: macDays) { _, v in save(["mac_keep_days": v]) }
     }
 
@@ -786,7 +803,9 @@ struct MiniPlayer: View {
                 Button { player.toggle() } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill").font(.title3)
                 }
-                Button { player.skip(30) } label: { Image(systemName: "goforward.30").font(.title3) }
+                Button { player.skip(Player.skipForward) } label: {
+                    Image(systemName: skipIcon("goforward", Player.skipForward)).font(.title3)
+                }
             }
             .padding(10)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
@@ -826,12 +845,16 @@ struct PlayerView: View {
                 }
                 .padding(.horizontal, 24)
                 HStack(spacing: 44) {
-                    Button { player.skip(-15) } label: { Image(systemName: "gobackward.15") }
+                    Button { player.skip(-Player.skipBack) } label: {
+                        Image(systemName: skipIcon("gobackward", Player.skipBack))
+                    }
                     Button { player.toggle() } label: {
                         Image(systemName: player.isPlaying ? "pause.circle.fill" : "play.circle.fill")
                             .font(.system(size: 64))
                     }
-                    Button { player.skip(30) } label: { Image(systemName: "goforward.30") }
+                    Button { player.skip(Player.skipForward) } label: {
+                        Image(systemName: skipIcon("goforward", Player.skipForward))
+                    }
                 }
                 .font(.title)
                 Button { speedSheet = true } label: {
@@ -929,6 +952,11 @@ struct SpeedSheet: View {
         .buttonStyle(.plain)
         .buttonRepeatBehavior(.enabled)
     }
+}
+
+/// SF Symbol for a skip button, e.g. goforward.30 (falls back to the plain arrow).
+func skipIcon(_ base: String, _ seconds: Double) -> String {
+    [5, 10, 15, 30, 45, 60, 75, 90].contains(Int(seconds)) ? "\(base).\(Int(seconds))" : base
 }
 
 func speedLabel(_ r: Float) -> String {

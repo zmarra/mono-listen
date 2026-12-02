@@ -174,15 +174,44 @@ final class Player: ObservableObject {
 
     // MARK: lock screen
 
+    /// Skip lengths in seconds (Settings). Used by the player buttons, lock screen and car.
+    static var skipForward: Double {
+        let v = UserDefaults.standard.double(forKey: "skipForward"); return v > 0 ? v : 30
+    }
+    static var skipBack: Double {
+        let v = UserDefaults.standard.double(forKey: "skipBack"); return v > 0 ? v : 15
+    }
+
+    func refreshSkipIntervals() {
+        let c = MPRemoteCommandCenter.shared()
+        c.skipForwardCommand.preferredIntervals = [NSNumber(value: Player.skipForward)]
+        c.skipBackwardCommand.preferredIntervals = [NSNumber(value: Player.skipBack)]
+    }
+
     private func setupRemoteCommands() {
         let c = MPRemoteCommandCenter.shared()
         c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
         c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
-        c.skipForwardCommand.preferredIntervals = [30]
-        c.skipForwardCommand.addTarget { [weak self] _ in self?.skip(30); return .success }
-        c.skipBackwardCommand.preferredIntervals = [15]
-        c.skipBackwardCommand.addTarget { [weak self] _ in self?.skip(-15); return .success }
+        c.skipForwardCommand.preferredIntervals = [NSNumber(value: Player.skipForward)]
+        c.skipForwardCommand.addTarget { [weak self] _ in self?.skip(Player.skipForward); return .success }
+        c.skipBackwardCommand.preferredIntervals = [NSNumber(value: Player.skipBack)]
+        c.skipBackwardCommand.addTarget { [weak self] _ in self?.skip(-Player.skipBack); return .success }
+        // Car steering wheels, headphone double/triple-taps and many Bluetooth remotes send
+        // "next/previous track" instead of "skip". In a podcast player those mean skip too.
+        c.nextTrackCommand.isEnabled = true
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.skip(Player.skipForward); return .success }
+        c.previousTrackCommand.isEnabled = true
+        c.previousTrackCommand.addTarget { [weak self] _ in self?.skip(-Player.skipBack); return .success }
+        // Some cars send seek (hold) commands; treat a hold the same as a skip.
+        c.seekForwardCommand.addTarget { [weak self] e in
+            if let e = e as? MPSeekCommandEvent, e.type == .beginSeeking { self?.skip(Player.skipForward) }
+            return .success
+        }
+        c.seekBackwardCommand.addTarget { [weak self] e in
+            if let e = e as? MPSeekCommandEvent, e.type == .beginSeeking { self?.skip(-Player.skipBack) }
+            return .success
+        }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in
             if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(to: e.positionTime) }
             return .success

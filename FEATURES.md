@@ -4,7 +4,6 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## App
 
-- [ ] **HIGH PRIORITY BUG: car steering-wheel forward/back buttons don't work.** They should skip forward/back by the skip setting (30s / 15s). Likely cause: cars send "next track" / "previous track", and the app only listens for "skip forward/back". Fix: map next/previous track to skips too (and make the skip lengths a setting). Test over Bluetooth and CarPlay.
 - [ ] Ask a question about an episode: chat with Claude over the episode's transcript ("what did he say about X?", "summarize the second half"). The Mac already keeps every transcript, so this mostly needs a chat screen and one API call.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
@@ -75,3 +74,4 @@ Add ideas anywhere below. Mark finished items with [x].
 - [x] Special instructions are ads-only (no cutting of non-ad content)
 - [x] Report a problem (from the player, an episode's details, or Settings); reports listed on the Mac's status page
 - [x] Notification when a new cut episode finishes downloading
+- [x] Car steering-wheel / headphone next and previous buttons skip forward and back; skip lengths are a setting
