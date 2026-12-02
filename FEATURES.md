@@ -7,6 +7,7 @@ Add ideas anywhere below. Mark finished items with [x].
 ## App
 
 - [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the Mono-Listen server").
+- [ ] **HIGH PRIORITY: work fully offline.** With no internet or no route to the server, the app shows "Loading..." and no episodes, even though episodes are downloaded. Fix: save the last library on the phone and show it instantly at launch, play anything downloaded with no connection, queue played/keep/cut actions and send them when the server is back, and show a small "Offline, showing downloaded episodes" note instead of a spinner.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
