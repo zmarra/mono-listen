@@ -20,7 +20,13 @@ struct MonoListenApp: App {
     @StateObject private var player = Player.shared
     @Environment(\.scenePhase) private var phase
 
+    /// True when this iPhone app is running on a Mac ("Designed for iPhone").
+    static let onMac = ProcessInfo.processInfo.isiOSAppOnMac
+
     init() {
+        // Background refresh doesn't run for iPhone apps on a Mac; there the app
+        // refreshes on a timer while it's open instead (see body).
+        guard !MonoListenApp.onMac else { return }
         BGTaskScheduler.shared.register(forTaskWithIdentifier: "com.zmarra.monolisten.refresh",
                                         using: nil) { task in
             Task { @MainActor in
@@ -32,6 +38,7 @@ struct MonoListenApp: App {
     }
 
     static func scheduleRefresh() {
+        guard !onMac else { return }
         let req = BGAppRefreshTaskRequest(identifier: "com.zmarra.monolisten.refresh")
         req.earliestBeginDate = Date(timeIntervalSinceNow: 30 * 60)
         try? BGTaskScheduler.shared.submit(req)
@@ -45,6 +52,15 @@ struct MonoListenApp: App {
                 .task {
                     _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
                     await store.refresh()
+                }
+                .task {
+                    // On the Mac the window often stays open for hours: check for new
+                    // episodes every 30 minutes while it's running.
+                    guard MonoListenApp.onMac else { return }
+                    while !Task.isCancelled {
+                        try? await Task.sleep(for: .seconds(30 * 60))
+                        await store.refresh()
+                    }
                 }
         }
         .onChange(of: phase) { _, new in
