@@ -32,6 +32,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zmarra.monolisten
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # Lets the iPhone app run on an Apple Silicon Mac ("Designed for iPhone").
+        SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES
     dependencies:
       - target: ShareExtension
   ShareExtension:
@@ -57,3 +59,4 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zmarra.monolisten.share
+        SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES
