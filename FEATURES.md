@@ -8,6 +8,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the Mono-Listen server").
 - [ ] **HIGH PRIORITY: work fully offline.** With no internet or no route to the server, the app shows "Loading..." and no episodes, even though episodes are downloaded. Fix: save the last library on the phone and show it instantly at launch, play anything downloaded with no connection, queue played/keep/cut actions and send them when the server is back, and show a small "Offline, showing downloaded episodes" note instead of a spinner.
+- [ ] **HIGH PRIORITY: Mac app, for my own use only (no distribution).** A MacBook version of Mono-Listen to browse, listen and manage shows, now that the PC is the server (the Mac becomes just another player, like the iPhone). Same features as the iPhone app, including offline listening.
 
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
@@ -15,8 +16,6 @@ Add ideas anywhere below. Mark finished items with [x].
 
 
 - [ ] Performance pass: make the app faster and smoother (lighter episode lists for big back catalogs, quicker launch, caching artwork) and speed up cutting where possible.
-
-- [ ] Mac app: a MacBook version of Mono-Listen to browse, listen and manage shows, once the PC is the server (the Mac then becomes just another player, like the iPhone).
 
 - [ ] Owner controls, separate from the user app: take "Keep audio on the Mac" and the monthly Claude budget out of the app's Settings (users see the budget read-only at most), but keep them adjustable for me. Options, simplest first:
   - an admin section on the Mac's existing status web page (works from any browser over Tailscale), or
