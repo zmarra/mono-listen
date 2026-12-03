@@ -83,9 +83,21 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-# The library is JSON text that shrinks about 5-10x when compressed, which matters over
-# a relayed Tailscale connection. Audio is already compressed, so skip it.
-app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
+
+
+class _GZipExceptMedia(GZipMiddleware):
+    """Compress the library and other JSON (it shrinks 5-10x, which matters over a relayed
+    Tailscale connection) but not audio: MP3 doesn't shrink, and compressing it would drop
+    the file size the phone uses for download progress."""
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and "/media/" in scope["path"]:
+            await self.app(scope, receive, send)
+        else:
+            await super().__call__(scope, receive, send)
+
+
+app.add_middleware(_GZipExceptMedia, minimum_size=1000, compresslevel=6)
 
 
 # ---------------------------------------------------------------- feeds
