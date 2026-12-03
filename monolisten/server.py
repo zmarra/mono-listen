@@ -17,6 +17,7 @@ from email.utils import format_datetime, parsedate_to_datetime
 
 import uvicorn
 from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from feedgen.feed import FeedGenerator
 
@@ -82,6 +83,9 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
+# The library is JSON text that shrinks about 5-10x when compressed, which matters over
+# a relayed Tailscale connection. Audio is already compressed, so skip it.
+app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=6)
 
 
 # ---------------------------------------------------------------- feeds
@@ -251,31 +255,47 @@ def search(token: str, q: str):
 
 
 # ---------------------------------------------------------------- JSON API (iPhone app)
+# Back-catalog episodes (not cut yet) sent per show with the library. Shows with
+# thousands of old episodes made the library several MB; the app asks for more on demand.
+CATALOG_PAGE = 50
+
+
+def _catalog_row(e) -> dict:
+    """A back-catalog episode, not cut yet: keep it light."""
+    return {"id": e["id"], "title": e["title"], "description": _clean(e["description"])[:200],
+            "published": e["published"], "status": "skipped", "error": None,
+            "image": "", "media_url": None, "duration": None, "size": None,
+            "removed_seconds": None, "keep": False, "played": False,
+            "processed_at": None, "phone_wanted": False, "on_mac": False}
+
+
+def _catalog(con, show, offset: int, limit: int) -> tuple[list, int]:
+    """One page of a show's back catalog, in the show's own order (newest first, or
+    oldest first for shows set that way), plus how many there are in all."""
+    rows = con.execute("SELECT id, title, description, published, created_at FROM episodes "
+                       "WHERE show_id=? AND status='skipped'", (show["id"],)).fetchall()
+    rows.sort(key=lambda e: _pubdate(e["published"] or e["created_at"] or ""),
+              reverse=not show["oldest_first"])
+    return [_catalog_row(e) for e in rows[offset:offset + limit]], len(rows)
+
+
 @app.get("/{token}/api/library")
-def api_library(token: str, request: Request):
-    """Shows plus their episodes: ready ones with a media URL, and the processing queue."""
+def api_library(token: str, request: Request, catalog: int = CATALOG_PAGE):
+    """Shows plus their episodes: ready ones with a media URL, the processing queue, and the
+    first `catalog` back-catalog episodes (older ones come from /api/shows/{id}/catalog)."""
     check(token)
     con = connect()
     base = str(request.base_url).rstrip("/") + f"/{TOKEN}"
+    catalog = max(0, min(catalog, 5000))
     shows = []
     for s in con.execute("SELECT * FROM shows WHERE subscribed=1 OR kind='inbox' "
                          "ORDER BY kind='inbox', title"):
         eps = []
         rows = con.execute(
             "SELECT * FROM episodes WHERE show_id=? "
-            "AND status IN ('new','processing','cancelling','done','failed','budget','skipped')",
+            "AND status IN ('new','processing','cancelling','done','failed','budget')",
             (s["id"],)).fetchall()
-        # Newest first by publish date (falls back to when we first saw it)
-        rows.sort(key=lambda e: _pubdate(e["published"] or e["created_at"] or ""), reverse=True)
         for e in rows:
-            if e["status"] == "skipped":  # back catalog, not cut yet: keep it light
-                eps.append({"id": e["id"], "title": e["title"],
-                            "description": _clean(e["description"])[:200],
-                            "published": e["published"], "status": "skipped", "error": None,
-                            "image": "", "media_url": None, "duration": None, "size": None,
-                            "removed_seconds": None, "keep": False, "played": False,
-                            "processed_at": None, "phone_wanted": False, "on_mac": False})
-                continue
             eps.append({
                 "phone_wanted": library.phone_wanted(e, s), "on_mac": library.on_mac(e),
                 "id": e["id"], "title": e["title"], "description": _clean(e["description"]),
@@ -286,13 +306,30 @@ def api_library(token: str, request: Request):
                 "removed_seconds": e["removed_seconds"], "keep": bool(e["keep"]),
                 "played": e["played_at"] is not None, "processed_at": e["processed_at"],
             })
+        back, total = _catalog(con, s, 0, catalog)
+        eps.extend(back)
+        # Newest first by publish date (falls back to when we first saw it)
+        eps.sort(key=lambda e: _pubdate(e["published"] or e.get("processed_at") or ""), reverse=True)
         shows.append({"id": s["id"], "kind": s["kind"], "title": s["title"],
                        "image": s["image"] or "", "instructions": s["instructions"] or "",
                        "cut_ads": bool(s["cut_ads"]), "keep_days": s["keep_days"],
                        "unplayed_days": s["unplayed_days"], "auto_download": bool(s["auto_download"]),
                        "oldest_first": bool(s["oldest_first"]),
+                       "catalog_total": total,
                        "episodes": eps})
     return {"shows": shows, "network": network.status(), "settings": _settings(con)}
+
+
+@app.get("/{token}/api/shows/{show_id}/catalog")
+def api_show_catalog(token: str, show_id: int, offset: int = 0, limit: int = 100):
+    """More of a show's back catalog, for "Show older episodes" in the app."""
+    check(token)
+    con = connect()
+    s = con.execute("SELECT * FROM shows WHERE id=?", (show_id,)).fetchone()
+    if not s:
+        raise HTTPException(404)
+    eps, total = _catalog(con, s, max(0, offset), max(1, min(limit, 500)))
+    return {"episodes": eps, "total": total}
 
 
 def _clean(text) -> str:
