@@ -26,7 +26,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Smart Up Next order: rank by what you actually listen to, not just release date. Simple version: give each show a score from your recent listening (e.g. share of its last few episodes you finished, recent plays count more), then sort Up Next by show score with newer episodes breaking ties, so a new episode of a show you always finish beats a newer one from a show you skip. Keep a "Newest first" option.
 
-- [ ] Share button on episodes and shows: sends a normal public link (the show's Apple Podcasts or YouTube page), so anyone can listen without Mono-Listen. Later, for Mono-Listen users, a link that opens the ad-free episode in their app.
+- [ ] Share button for whatever is playing (podcast episode, YouTube video, Rumble video, etc.), plus on episodes and shows in lists. It shares a link to the original source, never to Mono-Listen: the episode's own page (Apple Podcasts, Spotify or the show's website), the YouTube or Rumble video link, or the show's page when there's no episode link. Uses the standard iPhone share sheet, so it works with Messages, email, etc., and anyone can open it without Mono-Listen. Later, for Mono-Listen users, a link that opens the ad-free episode in their app.
 
 - [ ] Tip button next to the Claude spend in Settings, linking to my Venmo (@zmarra, venmo.com/u/zmarra). Label ideas: "Chip in for the AI costs", "Support Mono-Listen", "Buy me a coffee". (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
 
