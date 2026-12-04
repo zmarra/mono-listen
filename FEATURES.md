@@ -10,6 +10,8 @@ Add ideas anywhere below. Mark finished items with [x].
 - [ ] **HIGH PRIORITY: work fully offline.** With no internet or no route to the server, the app shows "Loading..." and no episodes, even though episodes are downloaded. Fix: save the last library on the phone and show it instantly at launch, play anything downloaded with no connection, queue played/keep/cut actions and send them when the server is back, and show a small "Offline, showing downloaded episodes" note instead of a spinner.
 - [ ] **HIGH PRIORITY: Mac app, for my own use only (no distribution).** A MacBook version of Mono-Listen to browse, listen and manage shows, now that the PC is the server (the Mac becomes just another player, like the iPhone). Same features as the iPhone app, including offline listening.
 
+- [ ] Open a show's page from Up Next: tap the show name (or a button) on an episode in the Up Next tab to go to that show's page, the same page you reach from the Shows tab.
+
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
 - [ ] Volume boost / voice clarity for quiet guests.
