@@ -19,6 +19,8 @@ targets:
       path: MonoListen/Info.plist
       properties:
         CFBundleDisplayName: Mono-Listen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         UIBackgroundModes: [audio, fetch]
         BGTaskSchedulerPermittedIdentifiers: [com.zmarra.monolisten.refresh]
@@ -42,6 +44,8 @@ targets:
       path: ShareExtension/Info.plist
       properties:
         CFBundleDisplayName: Mono-Listen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.share-services
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
