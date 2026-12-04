@@ -1,12 +1,12 @@
 import Foundation
 
-struct Library: Decodable {
+struct Library: Codable {
     let shows: [Show]
     let network: NetworkState?
     let settings: AppSettings?
 }
 
-struct AppSettings: Decodable, Equatable {
+struct AppSettings: Codable, Equatable {
     var monthly_budget: Double
     var budget_action: String
     var mac_keep_days: Int
@@ -17,9 +17,9 @@ struct AppSettings: Decodable, Equatable {
     let server_version: String?
 }
 
-struct NetworkState: Decodable { let ok: Bool; let reason: String }
+struct NetworkState: Codable { let ok: Bool; let reason: String }
 
-struct Show: Decodable, Identifiable, Hashable {
+struct Show: Codable, Identifiable, Hashable {
     let id: Int
     let kind: String
     let title: String
@@ -30,10 +30,12 @@ struct Show: Decodable, Identifiable, Hashable {
     let unplayed_days: Int?
     let auto_download: Bool?
     let oldest_first: Bool?
-    let episodes: [Episode]
+    /// Back-catalog (not cut yet) episodes in all; the library only carries the first page.
+    let catalog_total: Int?
+    var episodes: [Episode]
 }
 
-struct Episode: Decodable, Identifiable, Hashable {
+struct Episode: Codable, Identifiable, Hashable {
     let id: Int
     let title: String
     let description: String
@@ -45,8 +47,8 @@ struct Episode: Decodable, Identifiable, Hashable {
     let duration: Double?
     let size: Int?
     let removed_seconds: Double?
-    let keep: Bool
-    let played: Bool
+    var keep: Bool      // var: changed on the phone right away, even offline
+    var played: Bool
     let processed_at: String?
     let phone_wanted: Bool?
     let on_mac: Bool?
@@ -59,10 +61,40 @@ struct Episode: Decodable, Identifiable, Hashable {
 enum API {
     static func url(_ path: String) -> URL { Config.serverBase.appendingPathComponent(path) }
 
-    static func library() async throws -> Library {
-        let (data, resp) = try await URLSession.shared.data(from: url("api/library"))
+    /// Gives up quickly when the server doesn't answer at all (offline, Tailscale off),
+    /// but lets a slow transfer over a relayed connection finish. Responses are gzipped.
+    static let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 30     // no data for this long: unreachable
+        cfg.timeoutIntervalForResource = 180   // whole response, however slow the link
+        cfg.waitsForConnectivity = false
+        return URLSession(configuration: cfg)
+    }()
+
+    /// The raw library JSON, so the app can save it and show it offline.
+    static func libraryData() async throws -> Data {
+        let (data, resp) = try await session.data(from: url("api/library"))
         try check(resp, data)
-        return try JSONDecoder().decode(Library.self, from: data)
+        return data
+    }
+
+    struct CatalogPage: Decodable { let episodes: [Episode]; let total: Int }
+
+    /// More of a show's back catalog (the library only includes the first page).
+    static func catalog(_ showID: Int, offset: Int, limit: Int = 100) async throws -> CatalogPage {
+        var comps = URLComponents(url: url("api/shows/\(showID)/catalog"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "offset", value: String(offset)),
+                            URLQueryItem(name: "limit", value: String(limit))]
+        let (data, resp) = try await session.data(from: comps.url!)
+        try check(resp, data)
+        return try JSONDecoder().decode(CatalogPage.self, from: data)
+    }
+
+    /// True when the server answered and refused (e.g. the episode is gone), as opposed to
+    /// not being reachable. Refused actions aren't worth retrying later.
+    static func isRejection(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain == "MonoListen" && (400..<500).contains(e.code)
     }
 
     static func episode(_ id: Int, _ action: String) async throws {
@@ -80,7 +112,7 @@ enum API {
     struct EpisodeDetail: Decodable { let id: Int; let title: String; let description: String; let published: String? }
 
     static func episodeDetail(_ id: Int) async throws -> EpisodeDetail {
-        let (data, resp) = try await URLSession.shared.data(from: url("api/episodes/\(id)"))
+        let (data, resp) = try await session.data(from: url("api/episodes/\(id)"))
         try check(resp, data)
         return try JSONDecoder().decode(EpisodeDetail.self, from: data)
     }
@@ -124,7 +156,7 @@ enum API {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await session.data(for: req)
         try check(resp, data)
         return String(decoding: data, as: UTF8.self)
     }
@@ -150,7 +182,7 @@ extension API {
     static func search(_ term: String) async throws -> [SearchResult] {
         var comps = URLComponents(url: url("search"), resolvingAgainstBaseURL: false)!
         comps.queryItems = [URLQueryItem(name: "q", value: term)]
-        let (data, resp) = try await URLSession.shared.data(from: comps.url!)
+        let (data, resp) = try await session.data(from: comps.url!)
         try check(resp, data)
         return try JSONDecoder().decode([SearchResult].self, from: data)
     }

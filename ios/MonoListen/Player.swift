@@ -127,7 +127,7 @@ final class Player: ObservableObject {
         if Int(t) % 5 == 0 { save() }
         if !markedPlayed, duration > 0, t / duration >= finishedFraction, let ep = current {
             markedPlayed = true
-            Task { try? await API.episode(ep.id, "played") }
+            Task { await Store.shared.send(ep.id, "played") }
         }
     }
 
