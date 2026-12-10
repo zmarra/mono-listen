@@ -37,12 +37,12 @@ struct UpNextView: View {
             if store.offline {
                 OfflineNote()
             } else if let why = store.macPaused {
-                Label("Server paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
+                Label("Your PC is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
                 Text(store.loading && store.shows.isEmpty
-                     ? "Loading..." : "Nothing new. New episodes appear here once the server has cut the ads.")
+                     ? "Loading..." : "Nothing new. New episodes appear here once your PC has cut the ads.")
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
@@ -56,7 +56,7 @@ struct UpNextView: View {
                 }
             }
             if !store.inProgress.isEmpty && !store.offline {
-                Section("On your Mac") {
+                Section("On your PC") {
                     ForEach(store.inProgress, id: \.episode.id) { item in
                         QueueRow(show: item.show, episode: item.episode)
                     }
@@ -78,7 +78,7 @@ struct OfflineNote: View {
                                       : "Offline, showing downloaded episodes",
                   systemImage: "wifi.slash")
             if !store.pending.isEmpty {
-                Text("\(store.pending.count) change(s) will sync when the server is back.")
+                Text("\(store.pending.count) change(s) will sync when your PC is back.")
                     .font(.caption2)
             }
         }
@@ -296,7 +296,7 @@ struct ReportView: View {
                 } header: {
                     Text("What went wrong?")
                 } footer: {
-                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your Mac and listed on its status page.")
+                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your PC and listed on its status page.")
                 }
                 if let error { Text(error).foregroundStyle(.red).font(.footnote) }
             }
@@ -478,7 +478,7 @@ struct ShowDetail: View {
                 let catalogShown = uncut.filter { $0.status == "skipped" }.count
                 let catalogLeft = max(0, (show.catalog_total ?? catalogShown) - catalogShown)
                 if !working.isEmpty {
-                    Section("Cutting on your Mac") {
+                    Section("Cutting on your PC") {
                         ForEach(working) { ep in QueueRow(show: show, episode: ep) }
                     }
                 }
@@ -489,7 +489,7 @@ struct ShowDetail: View {
                     ForEach(onPhone) { ep in EpisodeRow(show: show, episode: ep) }
                 }
                 if !onMac.isEmpty {
-                    Section("Cut, on your Mac (\(onMac.count))") {
+                    Section("Cut, on your PC (\(onMac.count))") {
                         ForEach(onMac) { ep in
                             if store.progress[ep.id] != nil || (ep.phone_wanted ?? false) {
                                 EpisodeRow(show: show, episode: ep)   // downloading now
@@ -784,20 +784,20 @@ struct SettingsView: View {
                     Text("Each episode costs well under a cent with Haiku. For a hard limit too, set a monthly spend limit at console.anthropic.com under Settings, then Limits.")
                 }
                 Section {
-                    Picker("Keep audio on the Mac", selection: $macDays) {
+                    Picker("Keep audio on the PC", selection: $macDays) {
                         Text("1 day after the phone is done").tag(1)
                         Text("1 week after").tag(7)
                         Text("2 weeks after").tag(14)
                         Text("30 days after").tag(30)
                     }
-                    LabeledContent("Using on the Mac", value: bytes(s.mac_storage_bytes))
+                    LabeledContent("Using on the PC", value: bytes(s.mac_storage_bytes))
                 } header: {
-                    Text("Mac storage")
+                    Text("PC storage")
                 } footer: {
                     Text("Transcripts are kept, so bringing an episode back later costs nothing extra unless you changed its instructions.")
                 }
             } else {
-                Text("Can't reach the Mono-Listen server. Settings appear once it's back.")
+                Text("Can't reach your PC. Settings appear once it's back.")
             }
             Section {
                 Picker("Skip forward", selection: $skipFwd) {

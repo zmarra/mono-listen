@@ -131,7 +131,7 @@ final class Store: ObservableObject {
             offline = true
             // With a saved library the offline note is enough; without one, say why it's empty.
             self.error = shows.isEmpty
-                ? "Can't reach the Mono-Listen server. Check that Tailscale is on. (\(error.localizedDescription))"
+                ? "Can't reach your PC. Check that it's awake and plugged in, and that Tailscale is on. (\(error.localizedDescription))"
                 : nil
             return
         }

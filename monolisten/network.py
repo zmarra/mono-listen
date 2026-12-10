@@ -16,6 +16,7 @@ import logging
 import os
 import subprocess
 import sys
+import threading
 import time
 
 from .common import DATA_DIR, PROJECT_DIR
@@ -28,6 +29,7 @@ HOTSPOT_PREFIXES = ("172.20.10.",)
 EXTRA_GATEWAYS = {g.strip() for g in os.environ.get("MONOLISTEN_BLOCK_GATEWAYS", "").split(",") if g.strip()}
 
 _cache = (0.0, True, "")
+_refreshing = threading.Lock()
 
 
 class MeteredNetwork(Exception):
@@ -127,9 +129,23 @@ def allowed(max_age: float = 30) -> bool:
     return _cache[1]
 
 
-def status() -> dict:
-    allowed()
-    return {"ok": _cache[1], "reason": _cache[2]}
+def _refresh() -> None:
+    try:
+        allowed()
+    except Exception:
+        log.exception("Network check failed")
+    finally:
+        _refreshing.release()
+
+
+def status(max_age: float = 30) -> dict:
+    """Last known state, for display only. Never waits: the check can take 10 s or more on
+    Windows, so a stale result is refreshed in the background. Anything that downloads
+    must use allowed() or require() instead, which do wait for a fresh check."""
+    t, ok, reason = _cache
+    if time.time() - t > max_age and _refreshing.acquire(blocking=False):
+        threading.Thread(target=_refresh, daemon=True).start()
+    return {"ok": ok, "reason": reason}
 
 
 def require() -> None:

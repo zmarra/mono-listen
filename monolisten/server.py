@@ -193,7 +193,7 @@ async def add(token: str, request: Request):
             r = library.save_for_later(url.strip(), "oneoff", cut_ads, instructions)
     except Exception as e:
         return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
-    msg = ("Saved. Your Mac is on a hotspot, so it'll process this once it's back on Wi-Fi"
+    msg = ("Saved. Your PC is on a hotspot, so it'll process this once it's back on Wi-Fi"
            if r.get("saved_for_wifi") else
            "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen")
     return Response(f"{msg}: {r['title']}", media_type="text/plain")
@@ -513,7 +513,7 @@ def home(token: str, request: Request):
 .feed{{font-size:12px;word-break:break-all;color:#666}}.inl{{display:inline}}
 input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
 <h1>Mono-Listen</h1>
-{"" if network.allowed() else f"<p style='color:#b60'><b>Paused:</b> {e(network.status()['reason'])}. Nothing downloads until the Mac is back on regular Wi-Fi.</p>"}
+{"" if network.status()['ok'] else f"<p style='color:#b60'><b>Paused:</b> {e(network.status()['reason'])}. Nothing downloads until the PC is back on regular Wi-Fi.</p>"}
 <form method=post action='{base}/subscribe'>
   <input type=text name=url placeholder="Podcast RSS, Apple Podcasts or YouTube channel link">
   <button>Subscribe</button></form>
