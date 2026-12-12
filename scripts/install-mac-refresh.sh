@@ -4,13 +4,14 @@
 set -e
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$(grep ^MONOLISTEN_DATA= "$DIR/.env" | cut -d= -f2-)"; DATA="${DATA:-$HOME/MonoListen-data}"
+CHECKOUT="$("$DIR/scripts/build-checkout.sh")"
 PLIST="$HOME/Library/LaunchAgents/com.monolisten.mac-refresh.plist"
 cat > "$PLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.monolisten.mac-refresh</string>
-  <key>ProgramArguments</key><array><string>$DIR/scripts/mac-install.sh</string><string>--if-old</string></array>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>cd "\$0" &amp;&amp; { git pull -q --ff-only || echo "pull failed, building what is there"; } &amp;&amp; exec scripts/mac-install.sh --if-old</string><string>$CHECKOUT</string></array>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>15</integer></dict>
   <key>StandardOutPath</key><string>$DATA/mac-refresh.log</string>
   <key>StandardErrorPath</key><string>$DATA/mac-refresh.log</string>
