@@ -58,6 +58,13 @@ Add ideas anywhere below. Mark finished items with [x].
   - Default limit of 2 auto-downloaded shows per user to keep costs down (one-off episodes still allowed), which I can raise per person, e.g. for friends who chip in via Venmo.
   - Modest cost and load planning for a handful of users: Claude cost is about $0.003 per episode with Haiku, so a per-user monthly cap of a few dollars is plenty; the Mac (or PC) can handle a few people's shows.
   - Gather feedback from testers: TestFlight's built-in screenshot feedback, the in-app "Report a problem" button, and a short check-in with each tester. Collect it in one place and feed it back into this list.
+- [ ] Listener privacy: the server operator (me) shouldn't be able to see who listens to what. True end-to-end encryption isn't possible here, because the server has to hear the audio to transcribe it and cut the ads. So the goal is that the server knows which episodes it processed, but not which person asked for or listened to them:
+  - No per-user listening logs: plays, progress, finishes and skips stay on the user's device. The server logs no user identity next to episode activity.
+  - Shared episode cache keyed by episode, not by user: an episode is downloaded and cut once, and anyone who wants it gets the same file, so the cache itself doesn't reveal who requested it.
+  - Subscriptions and listening history stored encrypted with a key that only the user's device holds; the server keeps just an encrypted blob it can't read (for backup and syncing between the user's own devices).
+  - Prompt deletion of processed audio and transcripts once they've been delivered, instead of keeping them around.
+  - Self-host option for anyone who wants full privacy: run their own server, so nobody else sees anything.
+  - Say plainly in the app what the server can and can't see.
 
 ## Someday
 
