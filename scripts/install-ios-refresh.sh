@@ -5,13 +5,14 @@
 set -e
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$(grep ^MONOLISTEN_DATA= "$DIR/.env" | cut -d= -f2-)"; DATA="${DATA:-$HOME/MonoListen-data}"
+CHECKOUT="$("$DIR/scripts/build-checkout.sh")"
 PLIST="$HOME/Library/LaunchAgents/com.monolisten.ios-refresh.plist"
 cat > "$PLIST" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>com.monolisten.ios-refresh</string>
-  <key>ProgramArguments</key><array><string>$DIR/scripts/ios-install.sh</string></array>
+  <key>ProgramArguments</key><array><string>/bin/zsh</string><string>-c</string><string>cd "\$0" &amp;&amp; { git pull -q --ff-only || echo "pull failed, building what is there"; } &amp;&amp; exec scripts/ios-install.sh</string><string>$CHECKOUT</string></array>
   <key>StartCalendarInterval</key><dict><key>Hour</key><integer>21</integer><key>Minute</key><integer>0</integer></dict>
   <key>StandardOutPath</key><string>$DATA/ios-refresh.log</string>
   <key>StandardErrorPath</key><string>$DATA/ios-refresh.log</string>

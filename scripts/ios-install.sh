@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Build Mono-Listen and install it on your iPhone (free Apple ID signing).
-# Free builds expire after 7 days; scripts/install-weekly-ios.sh runs this every few days.
+# Free builds expire after 7 days; scripts/install-ios-refresh.sh runs this nightly.
 # Usage: scripts/ios-install.sh [TEAM_ID]
 set -e
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
