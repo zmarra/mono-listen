@@ -29,17 +29,18 @@ if [[ -z "$TEAM" ]]; then
 fi
 echo "$TEAM" > "$DIR/ios/.team"
 xcodegen generate -q
-# The "Designed for iPhone" destination is spelled differently across Xcode versions,
-# so take it from the list Xcode prints.
-VARIANT=$(xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -showdestinations 2>/dev/null \
-  | grep 'platform:macOS' | grep -o 'variant:Designed for [^,}]*\(,[^,}]*\]\)\{0,1\}' | head -1 | sed 's/^variant://')
-if [[ -z "$VARIANT" ]]; then
+# The "Designed for iPhone" variant is spelled differently across Xcode versions (Xcode 27
+# says "Designed for [iPad,iPhone]", whose comma -destination can't parse), so pick the Mac
+# by its id from the list Xcode prints; arch=arm64 selects the iPhone-app run destination.
+MAC_ID=$(xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -showdestinations 2>/dev/null \
+  | grep 'platform:macOS' | grep 'variant:Designed for' | grep -o 'id:[^,}]*' | head -1 | sed 's/^id://')
+if [[ -z "$MAC_ID" ]]; then
   echo "Xcode doesn't offer a 'Designed for iPhone' Mac destination. Check SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD in ios/project.yml."
   exit 2
 fi
 DERIVED="$HOME/Library/Developer/Xcode/DerivedData/MonoListen-mac"
 xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -configuration Release \
-  -destination "platform=macOS,arch=arm64,variant=$VARIANT" -derivedDataPath "$DERIVED" \
+  -destination "id=$MAC_ID,arch=arm64" -derivedDataPath "$DERIVED" \
   -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM" \
   MARKETING_VERSION="$(cat "$DIR/VERSION")" CURRENT_PROJECT_VERSION="$(git -C "$DIR" rev-list --count HEAD)" build | grep -E "error|BUILD" || true
 APP="$DERIVED/Build/Products/Release-iphoneos/MonoListen.app"
