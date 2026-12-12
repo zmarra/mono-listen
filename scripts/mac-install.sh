@@ -45,9 +45,21 @@ xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -configuration Relea
   MARKETING_VERSION="$(cat "$DIR/VERSION")" CURRENT_PROJECT_VERSION="$(git -C "$DIR" rev-list --count HEAD)" build | grep -E "error|BUILD" || true
 APP="$DERIVED/Build/Products/Release-iphoneos/MonoListen.app"
 [[ -d "$APP" ]] || { echo "Build failed: no app at $APP"; exit 3; }
+# macOS only runs an iPhone app from a wrapper bundle (Name.app/Wrapper/X.app plus a
+# WrappedBundle link), the layout the App Store uses; a bare .app gives "incorrect
+# executable format". The Share extension is left out: macOS can't find a provisioning
+# profile for it outside Xcode and then refuses the whole app. So it is removed and the
+# app re-signed with the same certificate and entitlements.
+STAGE="$(mktemp -d)/Mono-Listen.app"
+mkdir -p "$STAGE/Wrapper"
+ditto "$APP" "$STAGE/Wrapper/MonoListen.app"
+rm -rf "$STAGE/Wrapper/MonoListen.app/PlugIns"
+IDENT=$(codesign -dv --verbose=2 "$APP" 2>&1 | grep '^Authority=' | head -1 | cut -d= -f2-)
+codesign -f -s "$IDENT" --preserve-metadata=entitlements,identifier,flags "$STAGE/Wrapper/MonoListen.app"
+ln -s Wrapper/MonoListen.app "$STAGE/WrappedBundle"
 mkdir -p "$HOME/Applications"
-osascript -e 'quit app "Mono-Listen"' 2>/dev/null || true
+osascript -e 'quit app id "com.zmarra.monolisten"' 2>/dev/null || true
 rm -rf "$DEST"
-ditto "$APP" "$DEST"
+mv "$STAGE" "$DEST"
 touch "$DEST"
 echo "Installed $DEST at $(date)"
