@@ -1,8 +1,11 @@
 import Foundation
+import Network
 import UIKit
 import UserNotifications
 
 /// The library from the server, plus which episodes are downloaded on this phone.
+/// The last library is saved on the phone, so the app opens instantly and works offline;
+/// played/keep changes made offline are queued and sent once the server is reachable.
 @MainActor
 final class Store: ObservableObject {
     static let shared = Store()
@@ -14,6 +17,18 @@ final class Store: ObservableObject {
     @Published var local: Set<Int> = []
     @Published var macPaused: String?
     @Published var settings: AppSettings?   // why the Mac isn't downloading (hotspot), if it isn't
+    /// No route to the server: showing the saved library and playing what's downloaded.
+    @Published var offline = false
+    /// Played/keep changes waiting to be sent to the server, oldest first.
+    @Published private(set) var pending: [PendingAction] = []
+
+    struct PendingAction: Codable, Equatable { let id: Int; let action: String }
+
+    private let monitor = NWPathMonitor()
+    private var networkUp = true
+
+    /// The last library from the server, beside the Episodes folder.
+    static let cacheFile: URL = Store.folder.deletingLastPathComponent().appendingPathComponent("library.json")
 
     static let folder: URL = {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -36,15 +51,55 @@ final class Store: ObservableObject {
         }
     }
 
-    init() { scanLocal() }
+    init() {
+        scanLocal()
+        pending = (UserDefaults.standard.data(forKey: "pendingActions"))
+            .flatMap { try? JSONDecoder().decode([PendingAction].self, from: $0) } ?? []
+        loadCache()
+        startMonitor()
+    }
+
+    /// Show the saved library straight away, before (or without) the server answering.
+    private func loadCache() {
+        guard let data = try? Data(contentsOf: Store.cacheFile),
+              let lib = try? JSONDecoder().decode(Library.self, from: data) else { return }
+        apply(lib)
+    }
+
+    private func apply(_ lib: Library) {
+        shows = lib.shows
+        settings = lib.settings
+        macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
+        for p in pending { applyLocally(p) }  // changes the server hasn't heard about yet
+    }
+
+    /// Notice losing and regaining the network: go offline at once instead of waiting for
+    /// a timeout, and sync as soon as it's back.
+    private func startMonitor() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor in
+                guard let self else { return }
+                let wasDown = !self.networkUp
+                self.networkUp = up
+                if !up {
+                    self.offline = true
+                } else if wasDown || self.offline {
+                    await self.refresh()
+                }
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "com.zmarra.monolisten.network"))
+    }
 
     var allEpisodes: [(show: Show, episode: Episode)] {
         shows.flatMap { s in s.episodes.map { (s, $0) } }
     }
 
-    /// Ready to listen: processed on the Mac and not yet played.
+    /// Ready to listen: processed on the Mac and not yet played (offline: only what's downloaded).
     var upNext: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true) }
+        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true)
+                             && (!offline || local.contains($0.episode.id)) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
     }
 
@@ -62,19 +117,94 @@ final class Store: ObservableObject {
     }
 
     func refresh() async {
+        guard networkUp else {
+            offline = true
+            return
+        }
         loading = true
         defer { loading = false }
+        await flushPending()
+        let data: Data
         do {
-            let lib = try await API.library()
-            shows = lib.shows
-            settings = lib.settings
-            macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
+            data = try await API.libraryData()
+        } catch {
+            offline = true
+            // With a saved library the offline note is enough; without one, say why it's empty.
+            self.error = shows.isEmpty
+                ? "Can't reach your PC. Check that it's awake and plugged in, and that Tailscale is on. (\(error.localizedDescription))"
+                : nil
+            return
+        }
+        offline = false
+        do {
+            let lib = try JSONDecoder().decode(Library.self, from: data)
+            try? data.write(to: Store.cacheFile, options: .atomic)
+            apply(lib)
             error = nil
         } catch {
-            self.error = "Can't reach your Mac. Is it awake, with Tailscale on? (\(error.localizedDescription))"
+            self.error = "The server sent something this app doesn't understand. (\(error.localizedDescription))"
             return
         }
         syncDownloads()
+    }
+
+    // MARK: changes that work offline
+
+    /// Played / keep / unkeep: shows on the phone at once, reaches the server now or later.
+    func send(_ id: Int, _ action: String) async {
+        let item = PendingAction(id: id, action: action)
+        applyLocally(item)
+        // Already offline, or older changes still waiting: queue it so the order is kept.
+        if offline || !pending.isEmpty {
+            enqueue(item)
+            return
+        }
+        do {
+            try await API.episode(id, action)
+        } catch {
+            if !API.isRejection(error) { enqueue(item) }
+        }
+    }
+
+    private func enqueue(_ item: PendingAction) {
+        // Keep and unkeep cancel each other out; played only needs sending once.
+        pending.removeAll { $0.id == item.id && ($0.action == item.action || (["keep", "unkeep"].contains($0.action) && ["keep", "unkeep"].contains(item.action))) }
+        pending.append(item)
+        savePending()
+    }
+
+    private func savePending() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(pending), forKey: "pendingActions")
+    }
+
+    /// Send queued changes in order. Stops at the first one the server can't be reached for.
+    private var flushing = false
+
+    private func flushPending() async {
+        guard !flushing else { return }
+        flushing = true
+        defer { flushing = false }
+        while let next = pending.first {
+            do {
+                try await API.episode(next.id, next.action)
+            } catch {
+                if !API.isRejection(error) { return }  // still unreachable: try again later
+            }
+            if let i = pending.firstIndex(of: next) { pending.remove(at: i) }
+            savePending()
+        }
+    }
+
+    private func applyLocally(_ item: PendingAction) {
+        for si in shows.indices {
+            guard let ei = shows[si].episodes.firstIndex(where: { $0.id == item.id }) else { continue }
+            switch item.action {
+            case "played": shows[si].episodes[ei].played = true
+            case "keep": shows[si].episodes[ei].keep = true
+            case "unkeep": shows[si].episodes[ei].keep = false
+            default: break
+            }
+        }
     }
 
     /// Download everything new, and delete files once the Mac has removed the episode
@@ -149,13 +279,13 @@ final class Store: ObservableObject {
     }
 
     func markPlayed(_ ep: Episode) async {
-        try? await API.episode(ep.id, "played")
-        await refresh()
+        await send(ep.id, "played")
+        if !offline { await refresh() }
     }
 
     func toggleKeep(_ ep: Episode) async {
-        try? await API.episode(ep.id, ep.keep ? "unkeep" : "keep")
-        await refresh()
+        await send(ep.id, ep.keep ? "unkeep" : "keep")
+        if !offline { await refresh() }
     }
 
     /// Bring back an episode from history (downloads again, or re-cuts first if needed).

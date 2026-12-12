@@ -34,12 +34,15 @@ struct UpNextView: View {
             if let err = store.error {
                 Text(err).font(.footnote).foregroundStyle(.red)
             }
-            if let why = store.macPaused {
-                Label("Mac paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
+            if store.offline {
+                OfflineNote()
+            } else if let why = store.macPaused {
+                Label("Your PC is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.orange)
             }
-            if store.upNext.isEmpty && store.error == nil {
-                Text(store.loading ? "Loading..." : "Nothing new. New episodes appear here once your Mac has cut the ads.")
+            if store.upNext.isEmpty && store.error == nil && !store.offline {
+                Text(store.loading && store.shows.isEmpty
+                     ? "Loading..." : "Nothing new. New episodes appear here once your PC has cut the ads.")
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
@@ -52,8 +55,8 @@ struct UpNextView: View {
                         .font(.footnote)
                 }
             }
-            if !store.inProgress.isEmpty {
-                Section("On your Mac") {
+            if !store.inProgress.isEmpty && !store.offline {
+                Section("On your PC") {
                     ForEach(store.inProgress, id: \.episode.id) { item in
                         QueueRow(show: item.show, episode: item.episode)
                     }
@@ -62,6 +65,24 @@ struct UpNextView: View {
         }
         .navigationTitle("Up Next")
         .refreshable { await store.refresh() }
+    }
+}
+
+/// Shown instead of a spinner when the server can't be reached.
+struct OfflineNote: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Label(store.local.isEmpty ? "Offline. Nothing is downloaded on this iPhone yet."
+                                      : "Offline, showing downloaded episodes",
+                  systemImage: "wifi.slash")
+            if !store.pending.isEmpty {
+                Text("\(store.pending.count) change(s) will sync when your PC is back.")
+                    .font(.caption2)
+            }
+        }
+        .font(.footnote).foregroundStyle(.secondary)
     }
 }
 
@@ -275,7 +296,7 @@ struct ReportView: View {
                 } header: {
                     Text("What went wrong?")
                 } footer: {
-                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your Mac and listed on its status page.")
+                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your PC and listed on its status page.")
                 }
                 if let error { Text(error).foregroundStyle(.red).font(.footnote) }
             }
@@ -386,10 +407,13 @@ struct ShowsView: View {
 struct ShowDetail: View {
     @EnvironmentObject var store: Store
     let showID: Int
+    @State private var more: [Episode] = []     // back catalog loaded with "Show more"
+    @State private var loadingMore = false
 
     var body: some View {
         let show = store.shows.first { $0.id == showID }
         List {
+            if store.offline { OfflineNote() }
             if let show {
                 Section {
                     if show.kind != "inbox" {
@@ -449,11 +473,12 @@ struct ShowDetail: View {
                 let working = ordered.filter {
                     ["new", "processing", "cancelling", "failed", "budget"].contains($0.status)
                 }
-                let uncut = ordered.filter {
-                    $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true))
-                }
+                let uncut = notCut(show, ordered)
+                // The library only carries the first page of a big back catalog.
+                let catalogShown = uncut.filter { $0.status == "skipped" }.count
+                let catalogLeft = max(0, (show.catalog_total ?? catalogShown) - catalogShown)
                 if !working.isEmpty {
-                    Section("Cutting on your Mac") {
+                    Section("Cutting on your PC") {
                         ForEach(working) { ep in QueueRow(show: show, episode: ep) }
                     }
                 }
@@ -464,7 +489,7 @@ struct ShowDetail: View {
                     ForEach(onPhone) { ep in EpisodeRow(show: show, episode: ep) }
                 }
                 if !onMac.isEmpty {
-                    Section("Cut, on your Mac (\(onMac.count))") {
+                    Section("Cut, on your PC (\(onMac.count))") {
                         ForEach(onMac) { ep in
                             if store.progress[ep.id] != nil || (ep.phone_wanted ?? false) {
                                 EpisodeRow(show: show, episode: ep)   // downloading now
@@ -474,10 +499,21 @@ struct ShowDetail: View {
                         }
                     }
                 }
-                if !uncut.isEmpty {
-                    Section("Not cut yet (\(uncut.count))") {
+                if !uncut.isEmpty || catalogLeft > 0 {
+                    Section("Not cut yet (\(uncut.count + catalogLeft))") {
                         ForEach(uncut) { ep in
                             CatalogRow(episode: ep, action: "Cut & download", icon: "scissors.circle")
+                        }
+                        if catalogLeft > 0 && !store.offline {
+                            Button {
+                                loadMore(show, offset: catalogShown)
+                            } label: {
+                                HStack {
+                                    Text("Show more (\(catalogLeft) left)")
+                                    if loadingMore { Spacer(); ProgressView() }
+                                }
+                            }
+                            .disabled(loadingMore)
                         }
                     }
                 }
@@ -485,6 +521,26 @@ struct ShowDetail: View {
         }
         .navigationTitle(show?.title ?? "")
         .refreshable { await store.refresh() }
+    }
+
+    /// Not cut yet, or cut but no longer on the server: the library's ones, then any loaded
+    /// with "Show more" that haven't since been cut.
+    func notCut(_ show: Show, _ ordered: [Episode]) -> [Episode] {
+        let fromLibrary = ordered.filter {
+            $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true))
+        }
+        let inLibrary = Set(show.episodes.map(\.id))
+        return fromLibrary + more.filter { !inLibrary.contains($0.id) }
+    }
+
+    func loadMore(_ show: Show, offset: Int) {
+        loadingMore = true
+        Task {
+            defer { loadingMore = false }
+            guard let page = try? await API.catalog(show.id, offset: offset) else { return }
+            let have = Set(more.map(\.id))
+            more += page.episodes.filter { !have.contains($0.id) }
+        }
     }
 }
 
@@ -728,20 +784,20 @@ struct SettingsView: View {
                     Text("Each episode costs well under a cent with Haiku. For a hard limit too, set a monthly spend limit at console.anthropic.com under Settings, then Limits.")
                 }
                 Section {
-                    Picker("Keep audio on the Mac", selection: $macDays) {
+                    Picker("Keep audio on the PC", selection: $macDays) {
                         Text("1 day after the phone is done").tag(1)
                         Text("1 week after").tag(7)
                         Text("2 weeks after").tag(14)
                         Text("30 days after").tag(30)
                     }
-                    LabeledContent("Using on the Mac", value: bytes(s.mac_storage_bytes))
+                    LabeledContent("Using on the PC", value: bytes(s.mac_storage_bytes))
                 } header: {
-                    Text("Mac storage")
+                    Text("PC storage")
                 } footer: {
                     Text("Transcripts are kept, so bringing an episode back later costs nothing extra unless you changed its instructions.")
                 }
             } else {
-                Text("Can't reach your Mac.")
+                Text("Can't reach your PC. Settings appear once it's back.")
             }
             Section {
                 Picker("Skip forward", selection: $skipFwd) {
