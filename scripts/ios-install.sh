@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Build Mono-Listen and install it on your iPhone (free Apple ID signing).
-# Free builds expire after 7 days; scripts/install-ios-refresh.sh runs this nightly.
+# Build Mono-Listen and install it on your iPhone, signed by the paid developer team
+# (ios/.team). Paid-team builds last a year; free Apple ID builds lasted 7 days.
 # Usage: scripts/ios-install.sh [TEAM_ID]
 set -e
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,7 +8,7 @@ cd "$DIR/ios"
 export PATH="/opt/homebrew/bin:$PATH"
 TEAM="${1:-$(cat "$DIR/ios/.team" 2>/dev/null)}"
 if [[ -z "$TEAM" ]]; then
-  echo "No team id. Add your Apple ID in Xcode > Settings > Accounts, then run:"
+  echo "No team id. Sign in to Xcode > Settings > Accounts, then run:"
   echo "  scripts/ios-install.sh <TEAM_ID>   (the 10-character id shown in Xcode)"
   exit 1
 fi

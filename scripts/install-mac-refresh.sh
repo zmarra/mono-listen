@@ -1,7 +1,15 @@
 #!/bin/zsh
 # Reinstall the Mac copy of the app when it gets close to the 7-day expiry of free
 # Apple ID builds (checked nightly; rebuilds only when the copy is 5+ days old).
+# Not needed with the paid team (builds last a year, TestFlight delivers updates).
+# --remove turns the nightly job off.
 set -e
+if [[ "$1" == "--remove" ]]; then
+  launchctl bootout "gui/$(id -u)/com.monolisten.mac-refresh" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/com.monolisten.mac-refresh.plist"
+  echo "Nightly job com.monolisten.mac-refresh removed."
+  exit 0
+fi
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$(grep ^MONOLISTEN_DATA= "$DIR/.env" | cut -d= -f2-)"; DATA="${DATA:-$HOME/MonoListen-data}"
 CHECKOUT="$("$DIR/scripts/build-checkout.sh")"

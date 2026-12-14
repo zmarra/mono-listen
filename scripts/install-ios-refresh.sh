@@ -2,7 +2,15 @@
 # Reinstall the iPhone app every day (free Apple ID builds expire after 7 days).
 # It only succeeds when the phone is reachable (cable, or same Wi-Fi after pairing),
 # so running daily gives plenty of chances inside each 7-day window.
+# Not needed with the paid team (builds last a year, TestFlight delivers updates).
+# --remove turns the nightly job off.
 set -e
+if [[ "$1" == "--remove" ]]; then
+  launchctl bootout "gui/$(id -u)/com.monolisten.ios-refresh" 2>/dev/null || true
+  rm -f "$HOME/Library/LaunchAgents/com.monolisten.ios-refresh.plist"
+  echo "Nightly job com.monolisten.ios-refresh removed."
+  exit 0
+fi
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DATA="$(grep ^MONOLISTEN_DATA= "$DIR/.env" | cut -d= -f2-)"; DATA="${DATA:-$HOME/MonoListen-data}"
 CHECKOUT="$("$DIR/scripts/build-checkout.sh")"

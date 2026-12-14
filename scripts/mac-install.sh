@@ -1,7 +1,6 @@
 #!/bin/zsh
 # Build the iPhone app for this Mac ("Designed for iPhone", Apple Silicon only) and put it
-# in ~/Applications as Mono-Listen. Same free Apple ID signing as the iPhone, so the build
-# also expires after 7 days; scripts/install-mac-refresh.sh reinstalls it nightly.
+# in ~/Applications as Mono-Listen. Signed by the same paid team as the iPhone (ios/.team).
 # Usage: scripts/mac-install.sh [--if-old] [TEAM_ID]
 #   --if-old: only rebuild when the installed copy is 5+ days old, so the nightly job
 #   doesn't quit the app mid-listen more often than it has to.
@@ -23,7 +22,7 @@ if [[ "$(uname -m)" != "arm64" ]]; then
 fi
 TEAM="${1:-$(cat "$DIR/ios/.team" 2>/dev/null)}"
 if [[ -z "$TEAM" ]]; then
-  echo "No team id. Add your Apple ID in Xcode > Settings > Accounts, then run:"
+  echo "No team id. Sign in to Xcode > Settings > Accounts, then run:"
   echo "  scripts/mac-install.sh <TEAM_ID>   (the 10-character id shown in Xcode)"
   exit 1
 fi
