@@ -18,11 +18,18 @@ if [[ -n "$(git -C "$DIR" status --porcelain -- ios)" ]]; then
   exit 1
 fi
 xcodegen generate -q
+# Optional App Store Connect API key (ios/.asc-key, git-ignored) so builds can sign without
+# Xcode's saved login. Format: three lines KEY_ID=..., ISSUER_ID=..., KEY_PATH=/path/AuthKey_X.p8
+AUTH=()
+if [[ -f "$DIR/ios/.asc-key" ]]; then
+  source "$DIR/ios/.asc-key"
+  AUTH=(-authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
+fi
 WORK="$(mktemp -d)"
 ARCHIVE="$WORK/MonoListen.xcarchive"
 xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -configuration Release \
   -destination "generic/platform=iOS" -archivePath "$ARCHIVE" \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" \
+  -allowProvisioningUpdates "${AUTH[@]}" DEVELOPMENT_TEAM="$TEAM" \
   MARKETING_VERSION="$(cat "$DIR/VERSION")" CURRENT_PROJECT_VERSION="$(git -C "$DIR" rev-list --count HEAD)" \
   archive | grep -E "error|ARCHIVE" || true
 [[ -d "$ARCHIVE" ]] || { echo "Archive failed."; exit 2; }
@@ -39,5 +46,5 @@ cat > "$WORK/ExportOptions.plist" <<PL
 </dict></plist>
 PL
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$WORK/ExportOptions.plist" \
-  -exportPath "$WORK/export" -allowProvisioningUpdates
+  -exportPath "$WORK/export" -allowProvisioningUpdates "${AUTH[@]}"
 echo "Uploaded build $(git -C "$DIR" rev-list --count HEAD) ($(cat "$DIR/VERSION")). It shows in TestFlight after Apple finishes processing (usually 5-30 minutes)."

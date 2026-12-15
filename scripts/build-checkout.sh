@@ -15,7 +15,7 @@ fi
 BRANCH="${BRANCH:-main}"
 git -C "$CHECKOUT" fetch -q origin >&2
 git -C "$CHECKOUT" checkout -q -B "$BRANCH" "origin/$BRANCH" >&2
-for f in ios/.team ios/Shared/Config.swift; do
+for f in ios/.team ios/.asc-key ios/Shared/Config.swift; do
   [[ -f "$DIR/$f" ]] && cp "$DIR/$f" "$CHECKOUT/$f"
 done
 echo "$CHECKOUT"

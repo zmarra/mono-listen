@@ -28,6 +28,13 @@ if [[ -z "$TEAM" ]]; then
 fi
 echo "$TEAM" > "$DIR/ios/.team"
 xcodegen generate -q
+# Optional App Store Connect API key (ios/.asc-key, git-ignored) so builds can sign without
+# Xcode's saved login. Format: three lines KEY_ID=..., ISSUER_ID=..., KEY_PATH=/path/AuthKey_X.p8
+AUTH=()
+if [[ -f "$DIR/ios/.asc-key" ]]; then
+  source "$DIR/ios/.asc-key"
+  AUTH=(-authenticationKeyPath "$KEY_PATH" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER_ID")
+fi
 # The "Designed for iPhone" variant is spelled differently across Xcode versions (Xcode 27
 # says "Designed for [iPad,iPhone]", whose comma -destination can't parse), so pick the Mac
 # by its id from the list Xcode prints; arch=arm64 selects the iPhone-app run destination.
@@ -40,7 +47,7 @@ fi
 DERIVED="$HOME/Library/Developer/Xcode/DerivedData/MonoListen-mac"
 xcodebuild -project MonoListen.xcodeproj -scheme MonoListen -configuration Release \
   -destination "id=$MAC_ID,arch=arm64" -derivedDataPath "$DERIVED" \
-  -allowProvisioningUpdates -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM" \
+  -allowProvisioningUpdates "${AUTH[@]}" -allowProvisioningDeviceRegistration DEVELOPMENT_TEAM="$TEAM" \
   MARKETING_VERSION="$(cat "$DIR/VERSION")" CURRENT_PROJECT_VERSION="$(git -C "$DIR" rev-list --count HEAD)" build | grep -E "error|BUILD" || true
 APP="$DERIVED/Build/Products/Release-iphoneos/MonoListen.app"
 [[ -d "$APP" ]] || { echo "Build failed: no app at $APP"; exit 3; }
