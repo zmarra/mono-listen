@@ -1,4 +1,4 @@
-"""Mono-Listen server: private ad-free feeds, plus a worker that polls and processes.
+"""MonoListen server: private ad-free feeds, plus a worker that polls and processes.
 
 Run: .venv/bin/python -m monolisten.server   (listens on port 8737)
 
@@ -132,7 +132,7 @@ async def lifespan(app):
     con.commit()
     t = threading.Thread(target=worker, args=(stop,), daemon=True)
     t.start()
-    log.info("Mono-Listen %s running on port %d", VERSION, PORT)
+    log.info("MonoListen %s running on port %d", VERSION, PORT)
     yield
     stop.set()
 
@@ -202,7 +202,7 @@ def feed(token: str, feed_slug: str, request: Request):
         fe.id(e["guid"])
         fe.title(e["title"])
         mins = (e["removed_seconds"] or 0) / 60
-        fe.description(f"[Mono-Listen removed {mins:.1f} min of ads] {e['description'] or ''}")
+        fe.description(f"[MonoListen removed {mins:.1f} min of ads] {e['description'] or ''}")
         fe.enclosure(f"{base}/media/{e['clean_file']}", str(e["size"]), "audio/mpeg")
         fe.pubDate(_pubdate(e["published"]) if e["published"] else _pubdate(e["processed_at"]))
         fe.podcast.itunes_duration(int(e["duration"] or 0))
@@ -263,7 +263,7 @@ async def add(token: str, request: Request):
         return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
     msg = ("Saved. The server is on a hotspot, so it'll process this once it's back on Wi-Fi"
            if r.get("saved_for_wifi") else
-           "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen")
+           "Already in MonoListen" if r.get("already") else "Added to MonoListen")
     return Response(f"{msg}: {r['title']}", media_type="text/plain")
 
 
@@ -652,11 +652,11 @@ def home(token: str, request: Request):
             rows.append(f"<li><b>{ep['status']}</b> {e(ep['title'])}{extra}</li>")
         rows.append("</ul>")
     page = f"""<!doctype html><meta name=viewport content="width=device-width">
-<title>Mono-Listen</title>
+<title>MonoListen</title>
 <style>body{{font:15px -apple-system,sans-serif;max-width:760px;margin:2em auto;padding:0 1em}}
 .feed{{font-size:12px;word-break:break-all;color:#666}}.inl{{display:inline}}
 input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
-<h1>Mono-Listen</h1>
+<h1>MonoListen</h1>
 {"" if network.status()['ok'] else f"<p style='color:#b60'><b>Paused:</b> {e(network.status()['reason'])}. Nothing downloads until the PC is back on regular Wi-Fi.</p>"}
 <form method=post action='{base}/subscribe'>
   <input type=text name=url placeholder="Podcast RSS, Apple Podcasts or YouTube channel link">
@@ -745,7 +745,7 @@ def _usage_page(token: str, request: Request, new_key: str = "", new_name: str =
     base = _base(request, token)
     body = _usage_html(connect(), base, html.escape, new_key, new_name)
     return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width">
-<title>Mono-Listen usage</title>
+<title>MonoListen usage</title>
 <style>body{{font:15px -apple-system,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em}}
 table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;padding:.4em;text-align:left;vertical-align:top}}
 th{{font-size:12px;color:#666;font-weight:600}}.n{{text-align:right}}.inl{{display:inline}}
@@ -851,7 +851,7 @@ def panel_slash(token: str, request: Request):
 @app.get("/{token}/panel/manifest.json")
 def panel_manifest(token: str, request: Request):
     admin(token, request)
-    return {"name": "Mono-Listen Control", "short_name": "Mono-Listen Control",
+    return {"name": "MonoListen Control", "short_name": "MonoListen Control",
             "start_url": f"/{token}/panel/", "display": "standalone",
             "icons": [{"src": "/icon.png", "sizes": "1024x1024", "type": "image/png"}]}
 

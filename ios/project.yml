@@ -18,7 +18,7 @@ targets:
     info:
       path: MonoListen/Info.plist
       properties:
-        CFBundleDisplayName: Mono-Listen
+        CFBundleDisplayName: MonoListen
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
@@ -52,7 +52,7 @@ targets:
     info:
       path: ShareExtension/Info.plist
       properties:
-        CFBundleDisplayName: Mono-Listen
+        CFBundleDisplayName: MonoListen
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppIdentifierPrefix: $(AppIdentifierPrefix)

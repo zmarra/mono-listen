@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Archive Mono-Listen and upload it to App Store Connect for TestFlight (internal testers).
+# Archive MonoListen and upload it to App Store Connect for TestFlight (internal testers).
 # Uses the Apple ID signed in to Xcode > Settings > Accounts and the paid team in ios/.team.
 # The app record (bundle id com.zmarra.monolisten) must already exist in App Store Connect.
 # The build number is the commit count, so every upload from a newer commit is accepted.

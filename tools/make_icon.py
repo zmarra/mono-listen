@@ -1,4 +1,4 @@
-"""Draw the Mono-Listen app icon (1024x1024 PNG).
+"""Draw the MonoListen app icon (1024x1024 PNG).
 
 A white audio waveform on a deep blue-violet gradient, with one stretch of the
 waveform cut out and marked by a coral dashed line: the ads, removed.

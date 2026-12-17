@@ -674,7 +674,7 @@ struct AddView: View {
                 } label: {
                     HStack {
                         if busy { ProgressView().tint(.white) }
-                        Text("Add to Mono-Listen").bold()
+                        Text("Add to MonoListen").bold()
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 6)
@@ -683,7 +683,7 @@ struct AddView: View {
                 .controlSize(.large)
                 .disabled(link.isEmpty || busy)
                 if let message { Text(message).font(.callout) }
-                Text("Single episodes go into One-offs. You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick Mono-Listen. Episodes download to your phone on Wi-Fi only.")
+                Text("Single episodes go into One-offs. You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick MonoListen. Episodes download to your phone on Wi-Fi only.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding()
@@ -777,7 +777,7 @@ struct SignInView: View {
     var body: some View {
         VStack(spacing: 20) {
             Spacer()
-            Text("Mono-Listen").font(.largeTitle.bold())
+            Text("MonoListen").font(.largeTitle.bold())
             TextField("Login key", text: $key)
                 .autocorrectionDisabled().textInputAutocapitalization(.never)
                 .textContentType(.password)
@@ -811,7 +811,7 @@ struct SignInView: View {
                 await store.didSignIn()
             } catch {
                 message = API.isRejection(error) ? error.localizedDescription
-                    : "Can't reach the Mono-Listen server. (\(error.localizedDescription))"
+                    : "Can't reach the MonoListen server. (\(error.localizedDescription))"
             }
             busy = false
         }
@@ -888,7 +888,7 @@ struct SettingsView: View {
                     Button("Sign Out", role: .destructive) { confirmSignOut = true }
                 }
             } else {
-                Text("Can't reach the Mono-Listen server.")
+                Text("Can't reach the MonoListen server.")
             }
             Section {
                 Picker("Skip forward", selection: $skipFwd) {
@@ -927,7 +927,7 @@ struct SettingsView: View {
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         let server = store.settings?.server_version.map { " · server \($0)" } ?? ""
-        return "Mono-Listen \(v) (\(b)) pre-alpha\(server)"
+        return "MonoListen \(v) (\(b)) pre-alpha\(server)"
     }
 
     func load() {

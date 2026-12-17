@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Start the Mono-Listen server at login and keep it running.
+# Start the MonoListen server at login and keep it running.
 set -e
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PLIST="$HOME/Library/LaunchAgents/com.monolisten.server.plist"

@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Build Mono-Listen and install it on your iPhone, signed by the paid developer team
+# Build MonoListen and install it on your iPhone, signed by the paid developer team
 # (ios/.team). Paid-team builds last a year; free Apple ID builds lasted 7 days.
 # Usage: scripts/ios-install.sh [TEAM_ID]
 set -e

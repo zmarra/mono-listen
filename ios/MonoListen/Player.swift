@@ -234,7 +234,7 @@ final class Player: ObservableObject {
         }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: ep.title,
-            MPMediaItemPropertyArtist: Store.shared.show(of: ep)?.title ?? "Mono-Listen",
+            MPMediaItemPropertyArtist: Store.shared.show(of: ep)?.title ?? "MonoListen",
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(rate) : 0,

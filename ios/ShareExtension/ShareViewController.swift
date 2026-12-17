@@ -11,7 +11,7 @@ final class ShareViewController: UIViewController {
         label.numberOfLines = 0
         label.textAlignment = .center
         label.font = .preferredFont(forTextStyle: .headline)
-        label.text = "Sending to Mono-Listen..."
+        label.text = "Sending to MonoListen..."
         label.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(label)
         NSLayoutConstraint.activate([
@@ -41,7 +41,7 @@ final class ShareViewController: UIViewController {
 
     private func send() async {
         guard Account.key != nil else {
-            return finish("Open Mono-Listen and sign in first.")
+            return finish("Open MonoListen and sign in first.")
         }
         guard let link = await sharedLink() else {
             return finish("No link found to send.")
@@ -50,7 +50,7 @@ final class ShareViewController: UIViewController {
             let msg = try await API.add(link)
             finish(msg)
         } catch {
-            finish("Couldn't reach the Mono-Listen server: \(error.localizedDescription)")
+            finish("Couldn't reach the MonoListen server: \(error.localizedDescription)")
         }
     }
 

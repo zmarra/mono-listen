@@ -1,6 +1,6 @@
 import Foundation
 
-/// Where the Mono-Listen server lives: the PC's Tailscale Funnel address (public HTTPS).
+/// Where the MonoListen server lives: the PC's Tailscale Funnel address (public HTTPS).
 /// Each listener signs in with their own login key, which the app keeps in the Keychain,
 /// so nothing secret is built into the app.
 enum Config {
