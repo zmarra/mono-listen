@@ -44,6 +44,10 @@ struct UpNextView: View {
                 Label("The server is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.orange)
             }
+            if store.meteredNetwork && !store.offline && store.upNext.contains(where: { !store.local.contains($0.episode.id) }) {
+                Label("On a hotspot. Downloads wait for Wi-Fi.", systemImage: "personalhotspot")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
                 Text(store.loading && store.shows.isEmpty
                      ? "Loading..." : "Nothing new. New episodes appear here once the server has cut the ads.")
