@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Share sheet target: sends the shared link to the PC's queue and shows the result.
+/// Share sheet target: sends the shared link to the server's queue and shows the result.
 final class ShareViewController: UIViewController {
     private let label = UILabel()
 
@@ -40,6 +40,9 @@ final class ShareViewController: UIViewController {
     }
 
     private func send() async {
+        guard Account.key != nil else {
+            return finish("Open Mono-Listen and sign in first.")
+        }
         guard let link = await sharedLink() else {
             return finish("No link found to send.")
         }
@@ -47,7 +50,7 @@ final class ShareViewController: UIViewController {
             let msg = try await API.add(link)
             finish(msg)
         } catch {
-            finish("Couldn't reach your PC: \(error.localizedDescription)")
+            finish("Couldn't reach the Mono-Listen server: \(error.localizedDescription)")
         }
     }
 

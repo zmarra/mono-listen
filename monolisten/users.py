@@ -1,0 +1,168 @@
+"""Per-user accounts.
+
+Each person has a login key: their name plus eight random characters (e.g. Sam-k7q4m2xp),
+easy to type but practically impossible to guess. The key is the whole login, so the
+server stores only its SHA-256 hash. Failed logins are rate limited per client address.
+
+The owner's key is the original MONOLISTEN_TOKEN, so existing devices keep working.
+
+Command line (on the server):
+    python -m monolisten.users add "Sam" [--budget 2] [--shows 2]
+    python -m monolisten.users list
+    python -m monolisten.users revoke <id>
+"""
+import hashlib
+import secrets
+import sys
+import threading
+import time
+from collections import defaultdict, deque
+
+from .db import connect, get_setting, month_spend, now
+
+ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i
+FRIEND_BUDGET = 2.0
+FRIEND_SHOWS = 2
+
+# Failed logins: at most PER_CLIENT per client address and GLOBAL in all, per WINDOW seconds.
+# Past either limit, unknown keys get 429 without being checked.
+WINDOW, PER_CLIENT, GLOBAL = 60.0, 5, 60
+_fails: dict[str, deque] = defaultdict(deque)
+_all_fails: deque = deque()
+_lock = threading.Lock()
+
+
+def _hash(key: str) -> str:
+    return hashlib.sha256(key.strip().lower().encode()).hexdigest()
+
+
+def new_key(name: str) -> str:
+    clean = "".join(c for c in name.title() if c.isalnum())[:20] or "User"
+    return f"{clean}-{''.join(secrets.choice(ALPHABET) for _ in range(8))}"
+
+
+def _prune(q: deque, t: float) -> None:
+    while q and q[0] < t - WINDOW:
+        q.popleft()
+
+
+def limited(client: str) -> bool:
+    t = time.monotonic()
+    with _lock:
+        _prune(_all_fails, t)
+        _prune(_fails[client], t)
+        return len(_fails[client]) >= PER_CLIENT or len(_all_fails) >= GLOBAL
+
+
+def record_failure(client: str) -> None:
+    t = time.monotonic()
+    with _lock:
+        _fails[client].append(t)
+        _all_fails.append(t)
+        if len(_fails) > 10000:  # don't grow forever under a spray of addresses
+            for k in [k for k, q in _fails.items() if not q]:
+                del _fails[k]
+
+
+def lookup(con, key: str):
+    """The active user with this key, or None."""
+    return con.execute("SELECT * FROM users WHERE key_hash=? AND revoked_at IS NULL",
+                       (_hash(key),)).fetchone()
+
+
+def create(con, name: str, budget: float = FRIEND_BUDGET, max_shows: int | None = FRIEND_SHOWS,
+           is_admin: bool = False, key: str | None = None) -> tuple[int, str]:
+    """Add a user. Returns (id, login key); the key is shown once and not stored."""
+    key = key or new_key(name)
+    uid = con.execute(
+        "INSERT INTO users (name, key_hash, is_admin, monthly_budget, max_shows, created_at) "
+        "VALUES (?,?,?,?,?,?)", (name.strip(), _hash(key), int(is_admin), budget, max_shows,
+                                 now())).lastrowid
+    con.commit()
+    from .db import inbox_id
+    inbox_id(con, uid)
+    return uid, key
+
+
+def revoke(con, user_id: int) -> None:
+    con.execute("UPDATE users SET revoked_at=? WHERE id=? AND is_admin=0", (now(), user_id))
+    con.commit()
+
+
+def new_key_for(con, user_id: int) -> str:
+    """Replace a user's key (lost or leaked). Returns the new one."""
+    row = con.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+    key = new_key(row["name"])
+    con.execute("UPDATE users SET key_hash=?, revoked_at=NULL WHERE id=?", (_hash(key), user_id))
+    con.commit()
+    return key
+
+
+def ensure_owner(token: str) -> None:
+    """First run with accounts: make the owner from the existing token and give them
+    everything that was there before (subscriptions, listening state, one-offs, spend)."""
+    con = connect()
+    if con.execute("SELECT 1 FROM users WHERE is_admin=1").fetchone():
+        return
+    try:
+        budget = float(get_setting(con, "monthly_budget", "2.00"))
+    except ValueError:
+        budget = 2.0
+    uid, _ = create(con, "Owner", budget=budget, max_shows=None, is_admin=True, key=token)
+    # create() made a fresh inbox; the old shared one becomes the owner's instead.
+    old = con.execute("SELECT id FROM shows WHERE kind='inbox' AND owner_user_id IS NULL").fetchone()
+    if old:
+        con.execute("DELETE FROM user_shows WHERE show_id IN "
+                    "(SELECT id FROM shows WHERE kind='inbox' AND owner_user_id=?)", (uid,))
+        con.execute("DELETE FROM shows WHERE kind='inbox' AND owner_user_id=?", (uid,))
+        con.execute("UPDATE shows SET owner_user_id=? WHERE id=?", (uid, old["id"]))
+    con.execute(
+        "INSERT OR IGNORE INTO user_shows (user_id, show_id, auto_download, oldest_first, "
+        "unplayed_days, keep_days, created_at) SELECT ?, id, COALESCE(auto_download, 1), "
+        "COALESCE(oldest_first, 0), COALESCE(unplayed_days, 30), COALESCE(keep_days, 0), "
+        "created_at FROM shows WHERE subscribed=1 OR kind='inbox'", (uid,))
+    con.execute(
+        "INSERT OR IGNORE INTO user_episodes (user_id, episode_id, played_at, keep, available_at) "
+        "SELECT ?, id, played_at, keep, available_at FROM episodes "
+        "WHERE played_at IS NOT NULL OR keep=1 OR available_at IS NOT NULL", (uid,))
+    con.execute("UPDATE episodes SET requested_by=? WHERE requested_by IS NULL", (uid,))
+    for table in ("usage", "reports", "pending_links"):
+        con.execute(f"UPDATE {table} SET user_id=? WHERE user_id IS NULL", (uid,))
+    con.commit()
+
+
+def summary(con) -> list[dict]:
+    out = []
+    for u in con.execute("SELECT * FROM users ORDER BY is_admin DESC, name"):
+        shows = con.execute("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
+                            "WHERE us.user_id=? AND s.kind!='inbox'", (u["id"],)).fetchone()[0]
+        out.append({"id": u["id"], "name": u["name"], "is_admin": bool(u["is_admin"]),
+                    "monthly_budget": u["monthly_budget"], "max_shows": u["max_shows"],
+                    "shows": shows, "spent_this_month": round(month_spend(con, u["id"]), 4),
+                    "last_seen": u["last_seen"], "revoked": u["revoked_at"] is not None})
+    return out
+
+
+def _cli(argv: list[str]) -> None:
+    con = connect()
+    if argv[:1] == ["add"] and len(argv) >= 2:
+        opts = dict(zip(argv[2::2], argv[3::2]))
+        uid, key = create(con, argv[1], float(opts.get("--budget", FRIEND_BUDGET)),
+                          int(opts.get("--shows", FRIEND_SHOWS)))
+        print(f"Added {argv[1]} (id {uid}). Login key: {key}")
+    elif argv[:1] == ["list"]:
+        for u in summary(con):
+            state = "revoked" if u["revoked"] else ("owner" if u["is_admin"] else "")
+            print(f"{u['id']:>3}  {u['name']:<16} shows {u['shows']}/{u['max_shows'] or '-'}  "
+                  f"${u['spent_this_month']:.3f} of ${u['monthly_budget']:.2f}  {state}")
+    elif argv[:1] == ["revoke"] and len(argv) == 2:
+        revoke(con, int(argv[1]))
+        print("Revoked.")
+    elif argv[:1] == ["newkey"] and len(argv) == 2:
+        print(f"New login key: {new_key_for(con, int(argv[1]))}")
+    else:
+        print(__doc__)
+
+
+if __name__ == "__main__":
+    _cli(sys.argv[1:])

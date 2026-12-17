@@ -75,6 +75,15 @@ final class Player: ObservableObject {
 
     func toggle() { isPlaying ? pause() : resume() }
 
+    /// Stop and forget the current episode (signing out).
+    func stop() {
+        pause()
+        player.replaceCurrentItem(with: nil)
+        current = nil
+        UserDefaults.standard.removeObject(forKey: "lastEpisode")
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
     func skip(_ seconds: Double) { seek(to: position + seconds) }
 
     func seek(to t: Double) {

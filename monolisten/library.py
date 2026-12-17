@@ -36,7 +36,33 @@ def _insert_eps(con, show_id, eps, status_for):
     return added
 
 
-def subscribe(url: str) -> dict:
+def _user_episode(con, user_id: int, ep_id: int, **fields) -> None:
+    con.execute("INSERT OR IGNORE INTO user_episodes (user_id, episode_id) VALUES (?,?)",
+                (user_id, ep_id))
+    if fields:
+        sets = ", ".join(f"{k}=?" for k in fields)
+        con.execute(f"UPDATE user_episodes SET {sets} WHERE user_id=? AND episode_id=?",
+                    (*fields.values(), user_id, ep_id))
+
+
+def _check_show_limit(con, user_id: int) -> None:
+    u = con.execute("SELECT max_shows FROM users WHERE id=?", (user_id,)).fetchone()
+    if u is None or u["max_shows"] is None:
+        return
+    n = con.execute("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
+                    "WHERE us.user_id=? AND s.kind!='inbox'", (user_id,)).fetchone()[0]
+    if n >= u["max_shows"]:
+        raise ValueError(f"You can follow up to {u['max_shows']} shows. "
+                         "Unsubscribe from one first, or add single episodes instead.")
+
+
+def _follow(con, user_id: int, show_id: int) -> None:
+    con.execute("INSERT OR IGNORE INTO user_shows (user_id, show_id, created_at) VALUES (?,?,?)",
+                (user_id, show_id, now()))
+    con.execute("UPDATE shows SET subscribed=1 WHERE id=?", (show_id,))
+
+
+def subscribe(url: str, user_id: int) -> dict:
     con = connect()
     if sources.is_youtube(url):
         show = sources.youtube_show(url)
@@ -46,9 +72,20 @@ def subscribe(url: str) -> dict:
         show = sources.podcast_show(url)
     row = con.execute("SELECT id FROM shows WHERE url=?", (show.url,)).fetchone()
     if row:
-        con.execute("UPDATE shows SET subscribed=1 WHERE id=?", (row["id"],))
+        if con.execute("SELECT 1 FROM user_shows WHERE user_id=? AND show_id=?",
+                       (user_id, row["id"])).fetchone():
+            return {"show_id": row["id"], "title": show.title, "already": True}
+        _check_show_limit(con, user_id)
+        _follow(con, user_id, row["id"])
+        # Someone else already follows it: bring its newest episode to this user too.
+        _insert_eps(con, row["id"], show.episodes, lambda i: "skipped")
+        newest = con.execute("SELECT * FROM episodes WHERE show_id=? AND guid=?",
+                             (row["id"], show.episodes[0].guid)).fetchone() if show.episodes else None
+        if newest:
+            make_available(con, newest, user_id)
         con.commit()
-        return {"show_id": row["id"], "title": show.title, "already": True}
+        return {"show_id": row["id"], "title": show.title}
+    _check_show_limit(con, user_id)
     base = slugify(show.title, 50)
     feed_slug, n = base, 2
     while con.execute("SELECT 1 FROM shows WHERE feed_slug=?", (feed_slug,)).fetchone():
@@ -58,14 +95,18 @@ def subscribe(url: str) -> dict:
         "VALUES (?,?,?,?,?,?,?,?)",
         (show.kind, show.title, show.url, feed_slug, show.description, show.image, now(), now()))
     sid = cur.lastrowid
+    _follow(con, user_id, sid)
     # Process the newest BACKFILL episodes; remember the rest so they are never processed.
     _insert_eps(con, sid, show.episodes, lambda i: "new" if i < BACKFILL else "skipped")
+    for e in con.execute("SELECT id FROM episodes WHERE show_id=? AND status='new'", (sid,)).fetchall():
+        con.execute("UPDATE episodes SET requested_by=? WHERE id=?", (user_id, e["id"]))
+        _user_episode(con, user_id, e["id"], available_at=now())
     con.commit()
     log.info("Subscribed to %s", show.title)
     return {"show_id": sid, "title": show.title, "feed_slug": feed_slug}
 
 
-def add_one_off(url: str, cut_ads: bool = True, instructions: str = "") -> dict:
+def add_one_off(url: str, user_id: int, cut_ads: bool = True, instructions: str = "") -> dict:
     """Queue a single episode or video into the One-offs feed."""
     con = connect()
     if sources.is_youtube_video(url):
@@ -81,27 +122,33 @@ def add_one_off(url: str, cut_ads: bool = True, instructions: str = "") -> dict:
         if ep is None:
             raise ValueError("Couldn't find that episode in the show's feed")
         ep.title = f"{show.title}: {ep.title}"
-    iid = inbox_id(con)
-    existing = con.execute("SELECT id, status FROM episodes WHERE show_id=? AND guid=?",
+    iid = inbox_id(con, user_id)
+    existing = con.execute("SELECT * FROM episodes WHERE show_id=? AND guid=?",
                            (iid, ep.guid)).fetchone()
     if existing:
         if existing["status"] in ("failed", "deleted"):
             con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (existing["id"],))
-            con.commit()
+        _user_episode(con, user_id, existing["id"], hidden=0)
+        con.commit()
         return {"episode_id": existing["id"], "title": ep.title, "already": True}
     _insert_eps(con, iid, [ep], lambda i: "new")
-    con.execute("UPDATE episodes SET cut_ads=?, instructions=? WHERE show_id=? AND guid=?",
-                (None if cut_ads else 0, instructions[:4000], iid, ep.guid))
+    con.execute("UPDATE episodes SET cut_ads=?, instructions=?, requested_by=? "
+                "WHERE show_id=? AND guid=?",
+                (None if cut_ads else 0, instructions[:4000], user_id, iid, ep.guid))
+    new_id = con.execute("SELECT id FROM episodes WHERE show_id=? AND guid=?",
+                         (iid, ep.guid)).fetchone()["id"]
+    _user_episode(con, user_id, new_id, available_at=now())
     con.commit()
     log.info("Queued one-off: %s", ep.title)
     return {"title": ep.title, "queued": True}
 
 
-def save_for_later(url: str, mode: str, cut_ads: bool = True, instructions: str = "") -> dict:
+def save_for_later(url: str, mode: str, user_id: int, cut_ads: bool = True,
+                   instructions: str = "") -> dict:
     """On a hotspot: remember the link and resolve it once back on Wi-Fi."""
     con = connect()
-    con.execute("INSERT INTO pending_links (url, mode, created_at, cut_ads, instructions) "
-                "VALUES (?,?,?,?,?)", (url, mode, now(), int(cut_ads), instructions))
+    con.execute("INSERT INTO pending_links (url, mode, created_at, cut_ads, instructions, user_id) "
+                "VALUES (?,?,?,?,?,?)", (url, mode, now(), int(cut_ads), instructions, user_id))
     con.commit()
     return {"title": url, "saved_for_wifi": True}
 
@@ -113,29 +160,36 @@ def resolve_pending() -> None:
             return
         try:
             if row["mode"] == "subscribe":
-                subscribe(row["url"])
+                subscribe(row["url"], row["user_id"])
             else:
-                add_one_off(row["url"], bool(row["cut_ads"]), row["instructions"] or "")
+                add_one_off(row["url"], row["user_id"], bool(row["cut_ads"]),
+                            row["instructions"] or "")
         except Exception as e:
             log.warning("Saved link %s failed: %s", row["url"], e)
         con.execute("DELETE FROM pending_links WHERE id=?", (row["id"],))
         con.commit()
 
 
-def over_budget(con) -> bool:
-    try:
-        return month_spend(con) >= float(setting(con, "monthly_budget"))
-    except ValueError:
+def over_budget(con, user_id) -> bool:
+    """Has this user used up their monthly Claude budget? (Episodes nobody asked for
+    count against the owner.)"""
+    u = (con.execute("SELECT id, monthly_budget FROM users WHERE id=?", (user_id,)).fetchone()
+         if user_id else None) or con.execute(
+        "SELECT id, monthly_budget FROM users WHERE is_admin=1 ORDER BY id LIMIT 1").fetchone()
+    if u is None:
         return False
+    return month_spend(con, u["id"]) >= float(u["monthly_budget"] or 0)
 
 
 def poll(force: bool = False) -> int:
     if not network.allowed():
         return 0
     con = connect()
-    if not over_budget(con):  # new month or a higher budget: let waiting episodes through
-        con.execute("UPDATE episodes SET status='new' WHERE status='budget'")
-        con.commit()
+    # New month or a higher budget: let waiting episodes through.
+    for e in con.execute("SELECT id, requested_by FROM episodes WHERE status='budget'").fetchall():
+        if not over_budget(con, e["requested_by"]):
+            con.execute("UPDATE episodes SET status='new' WHERE id=?", (e["id"],))
+    con.commit()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=POLL_MINUTES)).isoformat()
     shows = con.execute("SELECT * FROM shows WHERE kind!='inbox' AND subscribed=1").fetchall()
     total = 0
@@ -145,8 +199,14 @@ def poll(force: bool = False) -> int:
         try:
             show = (sources.youtube_show(s["url"]) if s["kind"] in ("youtube", "rumble")
                     else sources.podcast_show(s["url"]))
-            auto = s["auto_download"] if s["auto_download"] is not None else 1
+            # Processed if anyone following it has auto-download on; their budget pays.
+            auto = con.execute("SELECT user_id FROM user_shows WHERE show_id=? AND auto_download=1 "
+                               "ORDER BY created_at LIMIT 1", (s["id"],)).fetchone()
+            before = con.execute("SELECT COALESCE(MAX(id), 0) FROM episodes").fetchone()[0]
             n = _insert_eps(con, s["id"], show.episodes, lambda i: "new" if auto else "skipped")
+            if n and auto:
+                con.execute("UPDATE episodes SET requested_by=? WHERE show_id=? AND id>? "
+                            "AND status='new'", (auto["user_id"], s["id"], before))
             total += n
             if n:
                 log.info("%s: %d new episode(s)", s["title"], n)
@@ -194,15 +254,17 @@ class Cancelled(Exception):
     pass
 
 
-def cancel(con, ep) -> None:
-    """Stop an episode on its way to the phone; it goes back to where it was."""
+def cancel(con, ep, user_id: int, is_admin: bool = False) -> None:
+    """Stop an episode on its way to this user's phone. Processing stops only if this user
+    asked for it (or it's the owner), since someone else may be waiting for it."""
+    _user_episode(con, user_id, ep["id"], available_at="1970-01-01T00:00:00+00:00", played_at=None)
+    if ep["status"] == "done" or not (is_admin or ep["requested_by"] == user_id):
+        con.commit()
+        return
     if ep["status"] in ("new", "budget", "failed"):
         con.execute("UPDATE episodes SET status='skipped', error=NULL WHERE id=?", (ep["id"],))
     elif ep["status"] == "processing":
         con.execute("UPDATE episodes SET status='cancelling' WHERE id=?", (ep["id"],))
-    elif ep["status"] == "done":  # phone download: stop offering it to the phone
-        con.execute("UPDATE episodes SET available_at='1970-01-01T00:00:00+00:00', played_at=NULL "
-                    "WHERE id=?", (ep["id"],))
     con.commit()
 
 
@@ -238,7 +300,7 @@ def process_next() -> bool:
                         (m.get("episode_title", ""), m.get("episode_description", ""), ep["id"]))
         con.commit()
         cutting = wants_cut(con, ep)
-        if cutting and over_budget(con):
+        if cutting and over_budget(con, ep["requested_by"]):
             if setting(con, "budget_action") == "wait":
                 log.info("Budget used up; %s waits until next month or a higher budget", ep["title"])
                 con.execute("UPDATE episodes SET status='budget' WHERE id=?", (ep["id"],))
@@ -250,7 +312,8 @@ def process_next() -> bool:
             stop_if_cancelled()
             cost = classify(slug, instructions=instructions_for(con, ep["show_id"], ep))
             if cost:
-                con.execute("INSERT INTO usage (at, episode_id, cost) VALUES (?,?,?)", (now(), ep["id"], cost))
+                con.execute("INSERT INTO usage (at, episode_id, cost, user_id) VALUES (?,?,?,?)",
+                            (now(), ep["id"], cost, ep["requested_by"]))
             out = cut(slug, MIN_CONFIDENCE, CUT_KINDS)
             cuts, _ = cut_plan(slug, MIN_CONFIDENCE, CUT_KINDS)
             removed = sum(c["end"] - c["start"] for c in cuts)
@@ -284,11 +347,12 @@ def process_next() -> bool:
     return True
 
 
-def delete_episode(con, ep) -> None:
-    """Removed by you: hide it and delete its audio."""
-    if ep["clean_file"]:
-        (CLEAN / ep["clean_file"]).unlink(missing_ok=True)
-    con.execute("UPDATE episodes SET status='deleted' WHERE id=?", (ep["id"],))
+def delete_episode(con, ep, user_id: int) -> None:
+    """Removed by this user: hidden for them. Its audio goes at the next cleanup unless
+    someone else still wants it."""
+    _user_episode(con, user_id, ep["id"], hidden=1, keep=0)
+    con.commit()
+    cleanup()
 
 
 def on_mac(ep) -> bool:
@@ -299,34 +363,49 @@ def _days_ago(n: int) -> str:
     return (datetime.now(timezone.utc) - timedelta(days=n)).isoformat()
 
 
-def phone_wanted(ep, show) -> bool:
-    """Should this episode be on the phone right now?
+def phone_wanted(ep, us, ue) -> bool:
+    """Should this episode be on this user's phone right now?
 
+    us: the user's settings for the show (user_shows row, or None if they don't follow it).
+    ue: the user's own state for the episode (user_episodes row, or None).
     Per show: unplayed_days (how long an unplayed episode stays; -1 = forever) and
     keep_days (how long after you finish it; 0 = right away, -1 = forever).
-    An episode marked Keep always stays.
+    An episode marked Keep always stays. An episode reaches a phone when the user asked
+    for it, or arrived after they followed the show with auto-download on.
     """
     if ep["status"] != "done" or not on_mac(ep):
         return False
-    if ep["keep"]:
+    if ue is not None and ue["hidden"]:
+        return False
+    if ue is not None and ue["keep"]:
         return True
-    if ep["played_at"]:
-        kd = show["keep_days"] if show["keep_days"] is not None else 0
-        return kd < 0 or ep["played_at"] > _days_ago(kd)
-    ud = show["unplayed_days"] if show["unplayed_days"] is not None else 30
-    since = ep["available_at"] or ep["processed_at"] or ""
+    if us is None and (ue is None or not ue["available_at"]):
+        return False
+    if ue is not None and ue["played_at"]:
+        kd = us["keep_days"] if us is not None and us["keep_days"] is not None else 0
+        return kd < 0 or ue["played_at"] > _days_ago(kd)
+    since = ue["available_at"] if ue is not None and ue["available_at"] else None
+    if since is None and us is not None and us["auto_download"] and \
+            (ep["processed_at"] or "") >= (us["created_at"] or ""):
+        since = ep["processed_at"]
+    if not since:
+        return False
+    ud = us["unplayed_days"] if us is not None and us["unplayed_days"] is not None else 30
     return ud < 0 or since > _days_ago(ud)
 
 
-def make_available(con, ep) -> str:
+def make_available(con, ep, user_id: int) -> str:
     """Re-download a finished or expired episode: straight away if the Mac still has the
     audio, otherwise fetch and cut it again (cached transcript and ad ranges make that free
     unless the instructions changed). Returns "ready" or "recut"."""
-    con.execute("UPDATE episodes SET played_at=NULL, available_at=? WHERE id=?", (now(), ep["id"]))
-    if on_mac(ep):
+    _user_episode(con, user_id, ep["id"], played_at=None, hidden=0, available_at=now())
+    con.execute("UPDATE episodes SET available_at=? WHERE id=?", (now(), ep["id"]))
+    if on_mac(ep) and ep["status"] == "done":
         con.commit()
         return "ready"
-    con.execute("UPDATE episodes SET status='new', error=NULL WHERE id=?", (ep["id"],))
+    if ep["status"] not in ("new", "processing"):
+        con.execute("UPDATE episodes SET status='new', error=NULL, requested_by=? WHERE id=?",
+                    (user_id, ep["id"]))
     con.commit()
     return "recut"
 
@@ -341,12 +420,23 @@ def cleanup() -> int:
         mac_days = int(setting(con, "mac_keep_days"))
     except ValueError:
         mac_days = 14
-    shows = {s["id"]: s for s in con.execute("SELECT * FROM shows")}
+    follows: dict[int, list] = {}
+    for us in con.execute("SELECT * FROM user_shows"):
+        follows.setdefault(us["show_id"], []).append(us)
+    states: dict[int, list] = {}
+    for ue in con.execute("SELECT * FROM user_episodes"):
+        states.setdefault(ue["episode_id"], []).append(ue)
     n = 0
     for ep in con.execute("SELECT * FROM episodes WHERE status='done' AND clean_file IS NOT NULL"):
-        if not on_mac(ep) or ep["keep"] or phone_wanted(ep, shows[ep["show_id"]]):
+        if not on_mac(ep):
             continue
-        last_needed = max(ep["played_at"] or "", ep["available_at"] or "", ep["processed_at"] or "")
+        ues = {ue["user_id"]: ue for ue in states.get(ep["id"], [])}
+        uss = {us["user_id"]: us for us in follows.get(ep["show_id"], [])}
+        if any(phone_wanted(ep, uss.get(u), ues.get(u)) for u in set(ues) | set(uss)):
+            continue
+        last_needed = max([ep["available_at"] or "", ep["processed_at"] or ""] +
+                          [max(ue["played_at"] or "", ue["available_at"] or "") for ue in ues.values()
+                           if not ue["hidden"]])
         if last_needed < _days_ago(mac_days):
             (CLEAN / ep["clean_file"]).unlink(missing_ok=True)
             log.info("Freed Mac space: %s", ep["title"])

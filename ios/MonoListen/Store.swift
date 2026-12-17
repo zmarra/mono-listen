@@ -19,6 +19,10 @@ final class Store: ObservableObject {
     @Published var settings: AppSettings?   // why the Mac isn't downloading (hotspot), if it isn't
     /// No route to the server: showing the saved library and playing what's downloaded.
     @Published var offline = false
+    /// The server's owner: can change budgets, storage and ad instructions.
+    var isOwner: Bool { settings?.is_admin ?? false }
+    /// A login key is saved on this device.
+    @Published var signedIn = Account.key != nil
     /// Played/keep changes waiting to be sent to the server, oldest first.
     @Published private(set) var pending: [PendingAction] = []
 
@@ -117,6 +121,7 @@ final class Store: ObservableObject {
     }
 
     func refresh() async {
+        guard signedIn else { return }
         guard networkUp else {
             offline = true
             return
@@ -128,10 +133,14 @@ final class Store: ObservableObject {
         do {
             data = try await API.libraryData()
         } catch {
+            if API.isRejection(error), (error as NSError).code == 404 {
+                signOut()  // the key was revoked or replaced
+                return
+            }
             offline = true
             // With a saved library the offline note is enough; without one, say why it's empty.
             self.error = shows.isEmpty
-                ? "Can't reach your PC. Check that it's awake and plugged in, and that Tailscale is on. (\(error.localizedDescription))"
+                ? "Can't reach the Mono-Listen server. (\(error.localizedDescription))"
                 : nil
             return
         }
@@ -146,6 +155,26 @@ final class Store: ObservableObject {
             return
         }
         syncDownloads()
+    }
+
+    func didSignIn() async {
+        signedIn = true
+        await refresh()
+    }
+
+    /// Forget the login key and everything that belonged to it on this device.
+    func signOut() {
+        Account.signOut()
+        Player.shared.stop()
+        for id in local { try? FileManager.default.removeItem(at: Store.file(for: id)) }
+        try? FileManager.default.removeItem(at: Store.cacheFile)
+        UserDefaults.standard.removeObject(forKey: "pendingActions")
+        pending = []
+        shows = []
+        settings = nil
+        local = []
+        error = nil
+        signedIn = false
     }
 
     // MARK: changes that work offline

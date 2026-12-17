@@ -45,6 +45,36 @@ CREATE TABLE IF NOT EXISTS pending_links (
     cut_ads INTEGER DEFAULT 1,
     instructions TEXT DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    key_hash TEXT UNIQUE NOT NULL,   -- sha256 of the lower-cased login key; the key itself isn't stored
+    is_admin INTEGER DEFAULT 0,
+    monthly_budget REAL DEFAULT 2.0, -- dollars of Claude ad detection per calendar month
+    max_shows INTEGER DEFAULT 2,     -- subscriptions allowed (NULL = no limit)
+    created_at TEXT,
+    last_seen TEXT,
+    revoked_at TEXT
+);
+CREATE TABLE IF NOT EXISTS user_shows (   -- who follows which show, with their own settings
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    show_id INTEGER NOT NULL REFERENCES shows(id),
+    auto_download INTEGER DEFAULT 1,
+    oldest_first INTEGER DEFAULT 0,
+    unplayed_days INTEGER DEFAULT 30,
+    keep_days INTEGER DEFAULT 0,
+    created_at TEXT,
+    PRIMARY KEY (user_id, show_id)
+);
+CREATE TABLE IF NOT EXISTS user_episodes (   -- each listener's own state for an episode
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    episode_id INTEGER NOT NULL REFERENCES episodes(id),
+    played_at TEXT,
+    keep INTEGER DEFAULT 0,
+    available_at TEXT,               -- when they asked for it on their phone
+    hidden INTEGER DEFAULT 0,        -- deleted by them
+    PRIMARY KEY (user_id, episode_id)
+);
 CREATE TABLE IF NOT EXISTS episodes (
     id INTEGER PRIMARY KEY,
     show_id INTEGER NOT NULL REFERENCES shows(id),
@@ -104,13 +134,15 @@ def connect() -> sqlite3.Connection:
         con.execute("ALTER TABLE episodes ADD COLUMN available_at TEXT")
     if "instructions" not in ep_cols:  # instructions for just this episode (one-offs)
         con.execute("ALTER TABLE episodes ADD COLUMN instructions TEXT DEFAULT ''")
-    if not con.execute("SELECT 1 FROM shows WHERE kind='inbox'").fetchone():
-        con.execute(
-            "INSERT INTO shows (kind, title, feed_slug, description, created_at) "
-            "VALUES ('inbox', 'Mono-Listen One-offs', 'one-offs', "
-            "'Single episodes and YouTube videos you sent to Mono-Listen, ads removed.', ?)",
-            (now(),))
-        con.commit()
+    # Per-user accounts (0.3): one-off inbox per user, who asked for each episode, whose spend.
+    if "owner_user_id" not in cols:
+        con.execute("ALTER TABLE shows ADD COLUMN owner_user_id INTEGER")
+    if "requested_by" not in ep_cols:
+        con.execute("ALTER TABLE episodes ADD COLUMN requested_by INTEGER")
+    for table in ("usage", "reports", "pending_links"):
+        if "user_id" not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+    con.commit()
     return con
 
 
@@ -137,10 +169,27 @@ def setting(con, key: str) -> str:
     return get_setting(con, key, DEFAULTS.get(key, ""))
 
 
-def month_spend(con) -> float:
+def month_spend(con, user_id: int | None = None) -> float:
+    """Claude spend this calendar month: one user's, or everyone's when user_id is None."""
     start = datetime.now(timezone.utc).strftime("%Y-%m-01")
-    return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ?", (start,)).fetchone()[0]
+    if user_id is None:
+        return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ?",
+                           (start,)).fetchone()[0]
+    return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ? AND user_id=?",
+                       (start, user_id)).fetchone()[0]
 
 
-def inbox_id(con) -> int:
-    return con.execute("SELECT id FROM shows WHERE kind='inbox'").fetchone()["id"]
+def inbox_id(con, user_id: int) -> int:
+    """The user's own One-offs show, created on first use."""
+    row = con.execute("SELECT id FROM shows WHERE kind='inbox' AND owner_user_id=?",
+                      (user_id,)).fetchone()
+    if row:
+        return row["id"]
+    sid = con.execute(
+        "INSERT INTO shows (kind, title, feed_slug, description, created_at, owner_user_id) "
+        "VALUES ('inbox', 'One-offs', ?, 'Single episodes and videos, ads removed.', ?, ?)",
+        (f"one-offs-{user_id}", now(), user_id)).lastrowid
+    con.execute("INSERT OR IGNORE INTO user_shows (user_id, show_id, keep_days, created_at) "
+                "VALUES (?,?,0,?)", (user_id, sid, now()))
+    con.commit()
+    return sid
