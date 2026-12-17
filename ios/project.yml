@@ -71,8 +71,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zmarra.monolisten.share
+        SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES
     entitlements:
       path: ShareExtension/ShareExtension.entitlements
       properties:
         keychain-access-groups: [$(AppIdentifierPrefix)com.zmarra.monolisten.shared]
-        SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES

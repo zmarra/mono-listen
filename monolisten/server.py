@@ -766,6 +766,70 @@ def api_users(token: str, request: Request):
     return users.summary(connect())
 
 
+def _limit(v):
+    """JSON limit: null or "" = no limit, else a whole number >= 0."""
+    return None if v is None or v == "" else max(0, int(v))
+
+
+@app.post("/{token}/api/users")
+async def api_add_user(token: str, request: Request):
+    """Owner: {"name", "monthly_budget", "max_shows", "max_daily"} -> the new person and
+    their login key (shown once)."""
+    admin(token, request)
+    body = await request.json()
+    name = str(body.get("name", "")).strip()
+    if not name:
+        raise HTTPException(400, "Name needed")
+    con = connect()
+    uid, key = users.create(con, name, max(0.0, float(body.get("monthly_budget", users.FRIEND_BUDGET))),
+                            _limit(body.get("max_shows", users.FRIEND_SHOWS)),
+                            _limit(body.get("max_daily", users.FRIEND_DAILY)))
+    log.info("Added user %s (id %d)", name, uid)
+    return {"id": uid, "key": key}
+
+
+@app.post("/{token}/api/users/{user_id}")
+async def api_edit_user(token: str, user_id: int, request: Request):
+    """Owner: change a person's limits. Keys present are changed; null means no limit."""
+    owner = admin(token, request)
+    body = await request.json()
+    con = connect()
+    u = con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u:
+        raise HTTPException(404)
+    if "monthly_budget" in body:
+        con.execute("UPDATE users SET monthly_budget=? WHERE id=?",
+                    (max(0.0, float(body["monthly_budget"])), user_id))
+    if not u["is_admin"]:  # the owner has no show or daily limits
+        for k in ("max_shows", "max_daily"):
+            if k in body:
+                con.execute(f"UPDATE users SET {k}=? WHERE id=?", (_limit(body[k]), user_id))
+    if "name" in body and str(body["name"]).strip():
+        con.execute("UPDATE users SET name=? WHERE id=?", (str(body["name"]).strip(), user_id))
+    con.commit()
+    return {"ok": True, "self": user_id == owner["id"]}
+
+
+@app.post("/{token}/api/users/{user_id}/{action}")
+def api_user_action(token: str, user_id: int, action: str, request: Request):
+    """Owner: newkey (replaces their key; returns it) | revoke | restore"""
+    admin(token, request)
+    con = connect()
+    u = con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u or u["is_admin"]:
+        raise HTTPException(400, "Not for the owner")
+    if action == "newkey":
+        return {"key": users.new_key_for(con, user_id)}
+    if action == "revoke":
+        users.revoke(con, user_id)
+    elif action == "restore":
+        con.execute("UPDATE users SET revoked_at=NULL WHERE id=?", (user_id,))
+        con.commit()
+    else:
+        raise HTTPException(400)
+    return {"ok": True}
+
+
 def _opt_int(v: str):
     v = (v or "").strip()
     return max(0, int(v)) if v else None
