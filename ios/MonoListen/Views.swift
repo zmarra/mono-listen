@@ -904,6 +904,9 @@ struct SettingsView: View {
             }
             Section {
                 Button { reporting = true } label: { Label("Report a problem", systemImage: "flag") }
+                Link(destination: URL(string: "https://venmo.com/u/zmarra")!) {
+                    Label("Tip the developer", systemImage: "heart")
+                }
             } footer: {
                 Text(versionText).frame(maxWidth: .infinity).padding(.top, 12)
             }
