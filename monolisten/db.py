@@ -151,6 +151,14 @@ def connect() -> sqlite3.Connection:
     for table in ("usage", "reports", "pending_links"):
         if "user_id" not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+    # Feedback (0.3): reports are problem reports or general feedback, copied to a Google Sheet.
+    rep_cols = {r["name"] for r in con.execute("PRAGMA table_info(reports)")}
+    if "kind" not in rep_cols:
+        con.execute("ALTER TABLE reports ADD COLUMN kind TEXT DEFAULT 'problem'")  # problem | feedback
+    if "app_version" not in rep_cols:
+        con.execute("ALTER TABLE reports ADD COLUMN app_version TEXT DEFAULT ''")
+    if "sheet_at" not in rep_cols:  # when it reached the feedback Sheet (NULL = not yet)
+        con.execute("ALTER TABLE reports ADD COLUMN sheet_at TEXT")
     con.commit()
     return con
 

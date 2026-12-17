@@ -113,7 +113,7 @@ audio{width:100%;margin-top:10px}
       <tbody id="files"><tr><td class="muted">–</td></tr></tbody></table></div>
   </div>
 
-  <h2>Problem reports</h2>
+  <h2>Feedback and problem reports</h2>
   <div class="card"><ul class="reports" id="reports"><li class="muted">None</li></ul></div>
 </main>
 <dialog id="keyDlg">
@@ -183,7 +183,7 @@ async function load(){
     $("storage").textContent = (s.mac_storage_bytes/1e9).toFixed(2) + " GB";
     $("network").textContent = lib.network && lib.network.ok ? "Running" : "Paused: " + ((lib.network||{}).reason || "");
     const reps = await api("api/reports");
-    $("reports").innerHTML = reps.length ? reps.map(r => `<li><span class="muted">${esc(r.at.slice(0,16).replace("T"," "))} · ${esc(r.user || "")}</span><br>${esc(r.text)}${r.episode ? `<br><span class="muted">${esc(r.episode)}</span>` : ""}</li>`).join("") : '<li class="muted">None</li>';
+    $("reports").innerHTML = reps.length ? reps.map(r => `<li><span class="muted">${esc(r.at.slice(0,16).replace("T"," "))} · ${esc(r.user || "")} · ${r.kind === "feedback" ? "Feedback" : "Problem"}</span><br>${esc(r.text)}${r.episode ? `<br><span class="muted">${esc(r.episode)}</span>` : ""}</li>`).join("") : '<li class="muted">None</li>';
   } catch (e) { toast("Can't reach the server: " + e.message) }
 }
 
