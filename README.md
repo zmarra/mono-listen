@@ -67,15 +67,15 @@ Whisper runs on an NVIDIA GPU (about 4 minutes per hour of audio on an RTX 4060 
 ## iPhone app
 
     cp ios/Shared/Config.example.swift.txt ios/Shared/Config.swift   # set the server URL with token
-    scripts/ios-install.sh <TEAM_ID>                                    # build + install (free Apple ID)
+    scripts/ios-install.sh <TEAM_ID>                                    # build + install (paid team id)
+    scripts/testflight-upload.sh                                        # archive + upload to TestFlight
 
 ## Mac app
 
 The iPhone app also runs on an Apple Silicon Mac ("Designed for iPhone"), as another player
-for the same server. Same Config.swift and free Apple ID as the iPhone.
+for the same server. Same Config.swift and team as the iPhone.
 
     scripts/mac-install.sh <TEAM_ID>      # build, install to ~/Applications/Mono-Listen.app
-    scripts/install-mac-refresh.sh        # nightly check; rebuilds before the 7-day expiry
 
 ## One-off command line use
 
