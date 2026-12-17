@@ -1,7 +1,9 @@
 """Per-user accounts.
 
 Each person has a login key: their name plus eight random characters (e.g. Sam-k7q4m2xp),
-easy to type but practically impossible to guess. The key is the whole login, so the
+easy to type but practically impossible to guess. `addkey <id> --words` makes a key of
+three random words instead (e.g. Sam-acorn-tulip-ember, from the EFF short wordlist:
+about 2 billion combinations), easier to remember. Wrong keys are rate limited. The key is the whole login, so the
 server stores only its SHA-256 hash. Failed logins are rate limited per client address.
 
 The owner's key is the original MONOLISTEN_TOKEN, so existing devices keep working.
@@ -11,7 +13,8 @@ Command line (on the server):
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
     python -m monolisten.users newkey <id>      # replace someone's key
-    python -m monolisten.users addkey <id>      # an extra key; the old ones keep working
+    python -m monolisten.users addkey <id> [--words] [--replace-extra]
+                                                # an extra key; the old ones keep working
     python -m monolisten.users rename <id> <name>
 """
 import hashlib
@@ -19,6 +22,7 @@ import secrets
 import sys
 import threading
 import time
+from pathlib import Path
 from collections import defaultdict, deque
 
 from .db import connect, get_setting, month_spend, now, processed_today
@@ -36,12 +40,23 @@ _all_fails: deque = deque()
 _lock = threading.Lock()
 
 
+WORDS = [w.strip() for w in (Path(__file__).with_name("words.txt")).read_text().splitlines()
+         if w.strip() and not w.startswith("#")]
+
+
+def _normalize(key: str) -> str:
+    """Not case-sensitive; spaces count as hyphens (Sam acorn tulip ember works too)."""
+    return "-".join(key.strip().lower().split())
+
+
 def _hash(key: str) -> str:
-    return hashlib.sha256(key.strip().lower().encode()).hexdigest()
+    return hashlib.sha256(_normalize(key).encode()).hexdigest()
 
 
-def new_key(name: str) -> str:
+def new_key(name: str, words: bool = False) -> str:
     clean = "".join(c for c in name if c.isalnum())[:20] or "User"
+    if words:
+        return "-".join([clean] + [secrets.choice(WORDS) for _ in range(3)])
     return f"{clean}-{''.join(secrets.choice(ALPHABET) for _ in range(8))}"
 
 
@@ -105,10 +120,10 @@ def new_key_for(con, user_id: int) -> str:
     return key
 
 
-def add_key(con, user_id: int) -> str:
-    """Give a user an extra key (their name plus random characters); old keys still work."""
+def add_key(con, user_id: int, words: bool = False) -> str:
+    """Give a user an extra key; their old keys still work."""
     row = con.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
-    key = new_key(row["name"])
+    key = new_key(row["name"], words)
     con.execute("INSERT INTO user_keys (key_hash, user_id, created_at) VALUES (?,?,?)",
                 (_hash(key), user_id, now()))
     con.commit()
@@ -196,8 +211,10 @@ def _cli(argv: list[str]) -> None:
         print("Revoked.")
     elif argv[:1] == ["newkey"] and len(argv) == 2:
         print(f"New login key: {new_key_for(con, int(argv[1]))}")
-    elif argv[:1] == ["addkey"] and len(argv) == 2:
-        print(f"Extra login key: {add_key(con, int(argv[1]))}")
+    elif argv[:1] == ["addkey"] and len(argv) >= 2:
+        if "--replace-extra" in argv:  # drop earlier extra keys; the main key stays
+            con.execute("DELETE FROM user_keys WHERE user_id=?", (int(argv[1]),))
+        print(f"Extra login key: {add_key(con, int(argv[1]), '--words' in argv)}")
     elif argv[:1] == ["rename"] and len(argv) == 3:
         con.execute("UPDATE users SET name=? WHERE id=?", (argv[2].strip(), int(argv[1])))
         con.commit()

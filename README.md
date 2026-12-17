@@ -85,11 +85,13 @@ processed audio is shared, so an episode is cut once however many people follow 
 The owner's key is `MONOLISTEN_TOKEN` from `.env`, and only the owner can change budgets,
 storage and ad instructions.
 
-Manage people on the status page (`https://<server>/<owner key>/`) or on the server:
+Manage people in the control panel, `https://<server>/<owner key>/panel/` (in Safari,
+File > Add to Dock makes it a Mac app), or on the server:
 
     python -m monolisten.users add "Sam" --budget 2 --shows 2   # prints Sam's login key
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
+    python -m monolisten.users addkey <id> --words      # an extra, memorable key (Name-word-word-word)
 
 To reach the server from outside Tailscale, `scripts\windows-funnel.ps1` publishes it with
 Tailscale Funnel at `https://<pc>.<tailnet>.ts.net/`. Wrong keys are rate limited.

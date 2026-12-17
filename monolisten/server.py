@@ -28,6 +28,8 @@ from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
 from .db import connect, inbox_id, month_spend, now, processed_today, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
+PANEL_DIR = PROJECT_DIR / "monolisten" / "static"
+ICON = PROJECT_DIR / "ios" / "MonoListen" / "Assets.xcassets" / "AppIcon.appiconset" / "icon-1024.png"
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
     handlers=[logging.StreamHandler(), logging.FileHandler(DATA_DIR / "server.log")])
@@ -662,7 +664,7 @@ input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
 <form method=post action='{base}/oneoff'>
   <input type=text name=url placeholder="One episode or YouTube video link">
   <button>Add one-off</button></form>
-<p><a href='{base}/usage'><b>Usage and people &rarr;</b></a></p>
+<p><a href='{base}/panel/'><b>Control panel &rarr;</b></a> &nbsp; <a href='{base}/usage'>Usage table</a></p>
 {''.join(rows)}
 {_reports_html(con, e)}
 <p><small>Claude spend this month, everyone: ${month_spend(con):.3f}.</small></p>"""
@@ -828,6 +830,60 @@ def api_user_action(token: str, user_id: int, action: str, request: Request):
     else:
         raise HTTPException(400)
     return {"ok": True}
+
+
+@app.get("/{token}/panel", response_class=HTMLResponse)
+def panel(token: str, request: Request):
+    """Owner control panel (people, spend, limits, server settings, reports). Open it in
+    Safari and use File > Add to Dock to get it as its own Mac app."""
+    admin(token, request)
+    if not request.url.path.endswith("/"):
+        return RedirectResponse(f"/{token}/panel/", 307)  # relative API paths need the slash
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+
+
+@app.get("/{token}/panel/", response_class=HTMLResponse)
+def panel_slash(token: str, request: Request):
+    admin(token, request)
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+
+
+@app.get("/{token}/panel/manifest.json")
+def panel_manifest(token: str, request: Request):
+    admin(token, request)
+    return {"name": "Mono-Listen Control", "short_name": "Mono-Listen Control",
+            "start_url": f"/{token}/panel/", "display": "standalone",
+            "icons": [{"src": "/icon.png", "sizes": "1024x1024", "type": "image/png"}]}
+
+
+@app.get("/{token}/panel/{rest:path}")
+async def panel_api(token: str, rest: str, request: Request):
+    """The panel's relative API calls (panel/api/...) go to the normal API."""
+    return RedirectResponse(f"/{token}/{rest}" + (f"?{request.url.query}" if request.url.query else ""), 307)
+
+
+@app.post("/{token}/panel/{rest:path}")
+async def panel_api_post(token: str, rest: str):
+    return RedirectResponse(f"/{token}/{rest}", 307)
+
+
+@app.get("/icon.png")
+def icon():
+    """The app icon (not secret), for the control panel's Dock icon."""
+    if not ICON.exists():
+        raise HTTPException(404)
+    return FileResponse(ICON, media_type="image/png")
+
+
+@app.get("/{token}/api/reports")
+def api_reports(token: str, request: Request):
+    """Owner: latest problem reports."""
+    admin(token, request)
+    rows = connect().execute(
+        "SELECT r.at, r.text, r.position, ep.title AS episode, u.name AS user FROM reports r "
+        "LEFT JOIN episodes ep ON ep.id = r.episode_id LEFT JOIN users u ON u.id = r.user_id "
+        "ORDER BY r.id DESC LIMIT 50").fetchall()
+    return [dict(r) for r in rows]
 
 
 def _opt_int(v: str):
