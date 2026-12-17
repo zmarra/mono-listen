@@ -1,7 +1,8 @@
 import Foundation
 
-/// Where the Mono-Listen server lives. The token in the path is the password,
-/// so this file is not committed (see Config.example.swift).
+/// Where the Mono-Listen server lives: the PC's Tailscale Funnel address (public HTTPS).
+/// Each listener signs in with their own login key, which the app keeps in the Keychain,
+/// so nothing secret is built into the app.
 enum Config {
-    static let serverBase = URL(string: "http://YOUR-MAC.tailXXXX.ts.net:8737/YOUR_TOKEN")!
+    static let server = URL(string: "https://YOUR-PC.tailXXXX.ts.net")!
 }

@@ -66,7 +66,7 @@ Whisper runs on an NVIDIA GPU (about 4 minutes per hour of audio on an RTX 4060 
 
 ## iPhone app
 
-    cp ios/Shared/Config.example.swift.txt ios/Shared/Config.swift   # set the server URL with token
+    cp ios/Shared/Config.example.swift.txt ios/Shared/Config.swift   # set the server's address (no key)
     scripts/ios-install.sh <TEAM_ID>                                    # build + install (paid team id)
     scripts/testflight-upload.sh                                        # archive + upload to TestFlight
 
@@ -76,6 +76,25 @@ The iPhone app also runs on an Apple Silicon Mac ("Designed for iPhone"), as ano
 for the same server. Same Config.swift and team as the iPhone.
 
     scripts/mac-install.sh <TEAM_ID>      # build, install to ~/Applications/Mono-Listen.app
+
+## Accounts and access for other people
+
+Each person signs in to the app with their own login key, a name plus eight random
+characters. They see only their own shows, one-offs, listening state and Claude budget;
+processed audio is shared, so an episode is cut once however many people follow its show.
+The owner's key is `MONOLISTEN_TOKEN` from `.env`, and only the owner can change budgets,
+storage and ad instructions.
+
+Manage people in the control panel, `https://<server>/<owner key>/panel/` (in Safari,
+File > Add to Dock makes it a Mac app), or on the server:
+
+    python -m monolisten.users add "Sam" --budget 2 --shows 2   # prints Sam's login key
+    python -m monolisten.users list
+    python -m monolisten.users revoke <id>
+    python -m monolisten.users addkey <id> --words      # an extra, memorable key (Name-word-word-word)
+
+To reach the server from outside Tailscale, `scripts\windows-funnel.ps1` publishes it with
+Tailscale Funnel at `https://<pc>.<tailnet>.ts.net/`. Wrong keys are rate limited.
 
 ## One-off command line use
 

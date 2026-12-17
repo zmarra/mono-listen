@@ -15,6 +15,13 @@ struct AppSettings: Codable, Equatable {
     let waiting_for_budget: Int
     let mac_storage_bytes: Int64
     let server_version: String?
+    let user_name: String?
+    let is_admin: Bool?
+    let max_shows: Int?      // shows with auto-download on (nil = no limit)
+    let shows: Int?
+    let auto_shows: Int?
+    let max_daily: Int?      // episodes processed per day (nil = no limit)
+    let today: Int?
 }
 
 struct NetworkState: Codable { let ok: Bool; let reason: String }
@@ -59,7 +66,30 @@ struct Episode: Codable, Identifiable, Hashable {
 }
 
 enum API {
-    static func url(_ path: String) -> URL { Config.serverBase.appendingPathComponent(path) }
+    /// The server address, then the listener's login key, then the path.
+    static func url(_ path: String, key: String? = nil) -> URL {
+        Config.server.appendingPathComponent(key ?? Account.key ?? "signed-out").appendingPathComponent(path)
+    }
+
+    struct Me: Decodable { let name: String; let is_admin: Bool }
+
+    /// Check a login key. Throws with a readable message when it's wrong.
+    static func signIn(_ key: String) async throws -> Me {
+        let k = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty, !k.contains("/") else { throw NSError(domain: "MonoListen", code: 404,
+            userInfo: [NSLocalizedDescriptionKey: "That key didn't work."]) }
+        let (data, resp) = try await session.data(from: url("api/me", key: k))
+        switch (resp as? HTTPURLResponse)?.statusCode {
+        case 200: break
+        case 429: throw NSError(domain: "MonoListen", code: 429,
+            userInfo: [NSLocalizedDescriptionKey: "Too many tries. Wait a minute."])
+        default: throw NSError(domain: "MonoListen", code: 404,
+            userInfo: [NSLocalizedDescriptionKey: "That key didn't work."])
+        }
+        let me = try JSONDecoder().decode(Me.self, from: data)
+        Account.save(k)
+        return me
+    }
 
     /// Gives up quickly when the server doesn't answer at all (offline, Tailscale off),
     /// but lets a slow transfer over a relayed connection finish. Responses are gzipped.
@@ -163,7 +193,9 @@ enum API {
 
     static func check(_ resp: URLResponse, _ data: Data) throws {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let msg = String(decoding: data, as: UTF8.self)
+            // FastAPI errors come as {"detail": "..."}; show just the message.
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            let msg = detail ?? String(decoding: data, as: UTF8.self)
             throw NSError(domain: "MonoListen", code: (resp as? HTTPURLResponse)?.statusCode ?? 0,
                           userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Server error" : msg])
         }

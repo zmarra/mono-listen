@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mono-Listen Control</title>
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<link rel="manifest" href="manifest.json">
+<style>
+:root{--bg:#f5f5f7;--card:#fff;--fg:#1d1d1f;--mut:#6e6e73;--line:#e5e5ea;--acc:#0a84ff;--warn:#ff9f0a;--bad:#ff3b30;--ok:#30d158}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--card:#2c2c2e;--fg:#f5f5f7;--mut:#98989d;--line:#3a3a3c}}
+*{box-sizing:border-box}
+body{margin:0;font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif;background:var(--bg);color:var(--fg)}
+header{display:flex;align-items:center;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
+header h1{font-size:18px;margin:0;flex:1}
+.stat{text-align:right}.stat b{display:block;font-size:17px;font-variant-numeric:tabular-nums}.stat span{color:var(--mut);font-size:12px}
+main{max-width:1180px;margin:0 auto;padding:24px 28px 60px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:28px 0 10px}
+.card{background:var(--card);border-radius:12px;border:1px solid var(--line);overflow:hidden}
+table{width:100%;border-collapse:collapse}
+th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;color:var(--mut);font-weight:600}
+tr:last-child td{border-bottom:none}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.nw{white-space:nowrap}
+.name{font-weight:600}.tag{font-size:11px;color:var(--mut);margin-left:6px}.tag.bad{color:var(--bad)}
+tr.revoked td{opacity:.45}
+.bar{height:6px;border-radius:3px;background:var(--line);margin-top:5px;min-width:90px}
+.bar i{display:block;height:100%;border-radius:3px;background:var(--acc)}
+.bar i.warn{background:var(--warn)}.bar i.bad{background:var(--bad)}
+input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:5px 7px}
+input.num{width:58px;text-align:right}
+button{font:inherit;border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:7px;padding:5px 11px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.danger{color:var(--bad)}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px}
+.muted{color:var(--mut)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}
+.grid .card{padding:14px}
+.grid label{display:block;color:var(--mut);font-size:12px;margin-bottom:6px}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:9px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.show{opacity:1}
+dialog{border:none;border-radius:14px;padding:26px;background:var(--card);color:var(--fg);min-width:360px;text-align:center}
+dialog::backdrop{background:rgba(0,0,0,.4)}
+.key{font:600 26px ui-monospace,Menlo,monospace;margin:16px 0 20px;user-select:all}
+ul.reports{list-style:none;margin:0;padding:0}ul.reports li{padding:10px 14px;border-bottom:1px solid var(--line)}ul.reports li:last-child{border:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mono-Listen Control</h1>
+  <div class="stat"><b id="sMonth">–</b><span>spent this month</span></div>
+  <div class="stat"><b id="sTotal">–</b><span>spent in total</span></div>
+  <div class="stat"><b id="sPeople">–</b><span>people</span></div>
+  <div class="stat"><b id="sServer">–</b><span>server</span></div>
+</header>
+<main>
+  <h2>People</h2>
+  <div class="card">
+    <table>
+      <thead><tr>
+        <th>Person</th><th class="n">This month</th><th>Monthly budget</th><th class="n">Total</th>
+        <th class="n">Episodes<br>this month</th><th>Episodes today<br>/ per day</th><th>Auto-download<br>shows / limit</th>
+        <th class="n">Shows</th><th class="n">Waiting</th><th>Last seen</th><th></th>
+      </tr></thead>
+      <tbody id="people"></tbody>
+    </table>
+    <div class="row" style="border-top:1px solid var(--line)">
+      <input id="newName" placeholder="Name" style="width:150px">
+      $<input id="newBudget" class="num" value="2.00">/month
+      <input id="newDaily" class="num" value="5" placeholder="∞">episodes/day
+      <input id="newShows" class="num" value="2" placeholder="∞">auto-download shows
+      <button class="primary" id="addBtn">Add Person</button>
+    </div>
+  </div>
+
+  <h2>Server</h2>
+  <div class="grid">
+    <div class="card"><label>Keep audio on the PC</label>
+      <select id="keepDays"><option value="1">1 day after</option><option value="7">1 week after</option><option value="14">2 weeks after</option><option value="30">30 days after</option></select></div>
+    <div class="card"><label>When a budget runs out</label>
+      <select id="budgetAction"><option value="wait">Wait for next month</option><option value="uncut">Download with ads</option></select></div>
+    <div class="card"><label>Audio on the PC</label><b id="storage">–</b></div>
+    <div class="card"><label>Downloads</label><b id="network">–</b></div>
+  </div>
+
+  <h2>Problem reports</h2>
+  <div class="card"><ul class="reports" id="reports"><li class="muted">None</li></ul></div>
+</main>
+<dialog id="keyDlg">
+  <div class="muted" id="keyFor"></div>
+  <div class="key" id="keyText"></div>
+  <button id="copyKey">Copy</button> <button class="primary" id="closeKey">Done</button>
+</dialog>
+<div id="toast"></div>
+<script>
+const api = (p, body) => fetch(p, body === undefined ? {} : {method: "POST",
+  headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)})
+  .then(async r => { const t = await r.text(); let j; try { j = JSON.parse(t) } catch { j = t }
+    if (!r.ok) throw new Error((j && j.detail) || t || r.status); return j });
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+const money = v => "$" + (v > 0 && v < 1 ? v.toFixed(3) : v.toFixed(2));
+const lim = v => v === null || v === undefined ? "" : v;
+const parseLim = v => v.trim() === "" ? null : Math.max(0, parseInt(v, 10));
+function toast(t){ const el=$("toast"); el.textContent=t; el.classList.add("show"); setTimeout(()=>el.classList.remove("show"),1800) }
+function showKey(name, key){ $("keyFor").textContent = "Login key for " + name; $("keyText").textContent = key; $("keyDlg").showModal() }
+$("closeKey").onclick = () => $("keyDlg").close();
+$("copyKey").onclick = () => navigator.clipboard.writeText($("keyText").textContent).then(() => toast("Copied"));
+
+let editing = false;
+function row(u){
+  const pct = u.monthly_budget > 0 ? Math.min(100, 100*u.spent_this_month/u.monthly_budget) : (u.spent_this_month > 0 ? 100 : 0);
+  const cls = pct >= 100 ? "bad" : pct >= 75 ? "warn" : "";
+  const tags = (u.is_admin ? '<span class="tag">owner</span>' : "") + (u.revoked ? '<span class="tag bad">revoked</span>' : "");
+  const ro = u.is_admin ? "disabled title='No limits for the owner'" : "";
+  const actions = u.is_admin ? "" :
+    `<button data-act="save" data-id="${u.id}" disabled>Save</button>
+     <button data-act="newkey" data-id="${u.id}" data-name="${esc(u.name)}">New Key</button>
+     ${u.revoked ? `<button data-act="restore" data-id="${u.id}">Restore</button>`
+                 : `<button class="danger" data-act="revoke" data-id="${u.id}" data-name="${esc(u.name)}">Revoke</button>`}`;
+  return `<tr class="${u.revoked ? "revoked" : ""}" data-id="${u.id}">
+    <td><span class="name">${esc(u.name)}</span>${tags}</td>
+    <td class="n">${money(u.spent_this_month)}<div class="bar"><i class="${cls}" style="width:${pct}%"></i></div></td>
+    <td>$<input class="num" data-f="monthly_budget" value="${u.monthly_budget.toFixed(2)}"></td>
+    <td class="n">${money(u.spent_total)}</td>
+    <td class="n">${u.episodes_month}</td>
+    <td class="nw">${u.today} / <input class="num" data-f="max_daily" value="${lim(u.max_daily)}" placeholder="∞" ${ro}></td>
+    <td class="nw">${u.auto_shows} / <input class="num" data-f="max_shows" value="${lim(u.max_shows)}" placeholder="∞" ${ro}></td>
+    <td class="n">${u.shows}</td>
+    <td class="n">${u.waiting || ""}</td>
+    <td class="muted nw">${esc((u.last_seen || "").slice(0,10))}</td>
+    <td style="white-space:nowrap">${u.is_admin ? `<button data-act="save" data-id="${u.id}" disabled>Save</button>` : actions}</td></tr>`;
+}
+
+async function load(){
+  if (editing) return;
+  try {
+    const [people, lib] = await Promise.all([api("api/users"), api("api/library?catalog=0")]);
+    $("people").innerHTML = people.map(row).join("");
+    const month = people.reduce((a,u)=>a+u.spent_this_month,0), total = people.reduce((a,u)=>a+u.spent_total,0);
+    $("sMonth").textContent = money(month); $("sTotal").textContent = money(total);
+    $("sPeople").textContent = people.filter(u=>!u.revoked).length;
+    const s = lib.settings;
+    $("sServer").textContent = s.server_version || "ok";
+    $("keepDays").value = s.mac_keep_days; $("budgetAction").value = s.budget_action;
+    $("storage").textContent = (s.mac_storage_bytes/1e9).toFixed(2) + " GB";
+    $("network").textContent = lib.network && lib.network.ok ? "Running" : "Paused: " + ((lib.network||{}).reason || "");
+    const reps = await api("api/reports");
+    $("reports").innerHTML = reps.length ? reps.map(r => `<li><span class="muted">${esc(r.at.slice(0,16).replace("T"," "))} · ${esc(r.user || "")}</span><br>${esc(r.text)}${r.episode ? `<br><span class="muted">${esc(r.episode)}</span>` : ""}</li>`).join("") : '<li class="muted">None</li>';
+  } catch (e) { toast("Can't reach the server: " + e.message) }
+}
+
+$("people").addEventListener("input", e => {
+  const tr = e.target.closest("tr"); editing = true;
+  const b = tr.querySelector('[data-act="save"]'); if (b) b.disabled = false;
+});
+$("people").addEventListener("click", async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const id = b.dataset.id, act = b.dataset.act;
+  try {
+    if (act === "save") {
+      const tr = b.closest("tr"), body = {};
+      tr.querySelectorAll("input[data-f]").forEach(i => { if (!i.disabled) body[i.dataset.f] = i.dataset.f === "monthly_budget" ? Math.max(0, parseFloat(i.value) || 0) : parseLim(i.value) });
+      await api(`api/users/${id}`, body); toast("Saved");
+    } else if (act === "newkey") {
+      if (!confirm(`Replace ${b.dataset.name}'s login key? Their current key stops working.`)) return;
+      const r = await api(`api/users/${id}/newkey`, {}); showKey(b.dataset.name, r.key);
+    } else if (act === "revoke") {
+      if (!confirm(`Revoke ${b.dataset.name}?`)) return;
+      await api(`api/users/${id}/revoke`, {}); toast("Revoked");
+    } else if (act === "restore") {
+      await api(`api/users/${id}/restore`, {}); toast("Restored");
+    }
+  } catch (err) { toast(err.message) }
+  editing = false; load();
+});
+$("addBtn").onclick = async () => {
+  const name = $("newName").value.trim(); if (!name) return $("newName").focus();
+  try {
+    const r = await api("api/users", {name, monthly_budget: Math.max(0, parseFloat($("newBudget").value) || 0),
+      max_daily: parseLim($("newDaily").value), max_shows: parseLim($("newShows").value)});
+    $("newName").value = ""; showKey(name, r.key); load();
+  } catch (err) { toast(err.message) }
+};
+$("keepDays").onchange = () => api("api/settings", {mac_keep_days: +$("keepDays").value}).then(()=>toast("Saved"));
+$("budgetAction").onchange = () => api("api/settings", {budget_action: $("budgetAction").value}).then(()=>toast("Saved"));
+document.addEventListener("focusout", () => setTimeout(() => { if (!document.querySelector("#people input:focus") && !document.querySelector('#people [data-act="save"]:not([disabled])')) editing = false }, 0));
+load(); setInterval(load, 30000);
+</script>
+</body>
+</html>

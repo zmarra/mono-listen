@@ -6,6 +6,10 @@ struct RootView: View {
     @State private var showPlayer = false
 
     var body: some View {
+        if store.signedIn { tabs } else { SignInView() }
+    }
+
+    var tabs: some View {
         TabView {
             NavigationStack { UpNextView() }
                 .tabItem { Label("Up Next", systemImage: "list.bullet") }
@@ -37,12 +41,12 @@ struct UpNextView: View {
             if store.offline {
                 OfflineNote()
             } else if let why = store.macPaused {
-                Label("Your PC is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
+                Label("The server is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
                     .font(.footnote).foregroundStyle(.orange)
             }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
                 Text(store.loading && store.shows.isEmpty
-                     ? "Loading..." : "Nothing new. New episodes appear here once your PC has cut the ads.")
+                     ? "Loading..." : "Nothing new. New episodes appear here once the server has cut the ads.")
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
@@ -56,7 +60,7 @@ struct UpNextView: View {
                 }
             }
             if !store.inProgress.isEmpty && !store.offline {
-                Section("On your PC") {
+                Section("On the server") {
                     ForEach(store.inProgress, id: \.episode.id) { item in
                         QueueRow(show: item.show, episode: item.episode)
                     }
@@ -78,7 +82,7 @@ struct OfflineNote: View {
                                       : "Offline, showing downloaded episodes",
                   systemImage: "wifi.slash")
             if !store.pending.isEmpty {
-                Text("\(store.pending.count) change(s) will sync when your PC is back.")
+                Text("\(store.pending.count) change(s) will sync when the server is back.")
                     .font(.caption2)
             }
         }
@@ -296,7 +300,7 @@ struct ReportView: View {
                 } header: {
                     Text("What went wrong?")
                 } footer: {
-                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports are saved on your PC and listed on its status page.")
+                    Text("For example: \"an ad was left in around here\", \"the cut clipped a sentence\", or a bug in the app. Reports go to the server's owner.")
                 }
                 if let error { Text(error).foregroundStyle(.red).font(.footnote) }
             }
@@ -409,6 +413,7 @@ struct ShowDetail: View {
     let showID: Int
     @State private var more: [Episode] = []     // back catalog loaded with "Show more"
     @State private var loadingMore = false
+    @State private var limitMessage: String?
 
     var body: some View {
         let show = store.shows.first { $0.id == showID }
@@ -419,7 +424,11 @@ struct ShowDetail: View {
                     if show.kind != "inbox" {
                         Toggle("Auto-download new episodes", isOn: Binding(
                             get: { show.auto_download ?? true },
-                            set: { v in Task { try? await API.showSettings(show.id, autoDownload: v); await store.refresh() } }))
+                            set: { v in Task {
+                                do { try await API.showSettings(show.id, autoDownload: v) }
+                                catch { limitMessage = error.localizedDescription }
+                                await store.refresh()
+                            } }))
                     }
                     Picker("Episode order", selection: Binding(
                         get: { show.oldest_first ?? false },
@@ -427,9 +436,11 @@ struct ShowDetail: View {
                         Text("Newest first").tag(false)
                         Text("Oldest first").tag(true)
                     }
-                    Toggle("Cut ads", isOn: Binding(
-                        get: { show.cut_ads ?? true },
-                        set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
+                    if store.isOwner {
+                        Toggle("Cut ads", isOn: Binding(
+                            get: { show.cut_ads ?? true },
+                            set: { v in Task { try? await API.showSettings(show.id, cutAds: v); await store.refresh() } }))
+                    }
                     Picker("After I finish", selection: Binding(
                         get: { show.keep_days ?? 0 },
                         set: { v in Task { try? await API.showSettings(show.id, keepDays: v); await store.refresh() } })) {
@@ -449,16 +460,18 @@ struct ShowDetail: View {
                         Text("Remove after 90 days").tag(90)
                         Text("Never remove").tag(-1)
                     }
-                    NavigationLink {
-                        InstructionsView(show: show)
-                    } label: {
-                        LabeledContent("Instructions",
-                                       value: (show.instructions ?? "").isEmpty ? "None" : show.instructions!)
-                            .lineLimit(1)
+                    if store.isOwner {
+                        NavigationLink {
+                            InstructionsView(show: show)
+                        } label: {
+                            LabeledContent("Instructions",
+                                           value: (show.instructions ?? "").isEmpty ? "None" : show.instructions!)
+                                .lineLimit(1)
+                        }
                     }
                 } footer: {
                     Text(((show.cut_ads ?? true)
-                          ? "Instructions tell the ad cutter what to keep or cut for this show. "
+                          ? (store.isOwner ? "Instructions tell the ad cutter what to keep or cut for this show. " : "")
                           : "New episodes of this show download as they are, with ads. ")
                          + ((show.auto_download ?? true) ? "" : "New episodes just appear under Not cut yet. ")
                          + "Every episode of the show is listed below; tap the button on one to get it. "
@@ -478,7 +491,7 @@ struct ShowDetail: View {
                 let catalogShown = uncut.filter { $0.status == "skipped" }.count
                 let catalogLeft = max(0, (show.catalog_total ?? catalogShown) - catalogShown)
                 if !working.isEmpty {
-                    Section("Cutting on your PC") {
+                    Section("Cutting on the server") {
                         ForEach(working) { ep in QueueRow(show: show, episode: ep) }
                     }
                 }
@@ -489,7 +502,7 @@ struct ShowDetail: View {
                     ForEach(onPhone) { ep in EpisodeRow(show: show, episode: ep) }
                 }
                 if !onMac.isEmpty {
-                    Section("Cut, on your PC (\(onMac.count))") {
+                    Section("Cut, on the server (\(onMac.count))") {
                         ForEach(onMac) { ep in
                             if store.progress[ep.id] != nil || (ep.phone_wanted ?? false) {
                                 EpisodeRow(show: show, episode: ep)   // downloading now
@@ -520,6 +533,10 @@ struct ShowDetail: View {
             }
         }
         .navigationTitle(show?.title ?? "")
+        .alert(limitMessage ?? "", isPresented: Binding(get: { limitMessage != nil },
+                                                        set: { if !$0 { limitMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .refreshable { await store.refresh() }
     }
 
@@ -644,7 +661,7 @@ struct AddView: View {
                     .accessibilityLabel("Paste")
                 }
                 Toggle("Cut ads", isOn: $cut)
-                if cut {
+                if cut && store.isOwner {
                     TextField("Instructions for this one (optional), e.g. \"keep ads for Brand X\"",
                               text: $instructions, axis: .vertical)
                         .lineLimit(2...5)
@@ -666,7 +683,7 @@ struct AddView: View {
                 .controlSize(.large)
                 .disabled(link.isEmpty || busy)
                 if let message { Text(message).font(.callout) }
-                Text("Single episodes go into \"Mono-Listen One-offs\". You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick Mono-Listen. Episodes download to your phone on Wi-Fi only.")
+                Text("Single episodes go into One-offs. You can also use the Share button in YouTube, Rumble or Apple Podcasts and pick Mono-Listen. Episodes download to your phone on Wi-Fi only.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .padding()
@@ -748,6 +765,59 @@ struct InstructionsView: View {
     }
 }
 
+// MARK: - Sign in
+
+struct SignInView: View {
+    @EnvironmentObject var store: Store
+    @State private var key = ""
+    @State private var busy = false
+    @State private var message: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(spacing: 20) {
+            Spacer()
+            Text("Mono-Listen").font(.largeTitle.bold())
+            TextField("Login key", text: $key)
+                .autocorrectionDisabled().textInputAutocapitalization(.never)
+                .textContentType(.password)
+                .submitLabel(.go)
+                .focused($focused)
+                .onSubmit(signIn)
+                .padding(12)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
+            Button(action: signIn) {
+                HStack {
+                    if busy { ProgressView().tint(.white) }
+                    Text("Sign In").bold()
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(key.trimmingCharacters(in: .whitespaces).isEmpty || busy)
+            if let message { Text(message).font(.callout).foregroundStyle(.red) }
+            Spacer(); Spacer()
+        }
+        .padding(24)
+        .onAppear { focused = true }
+    }
+
+    func signIn() {
+        busy = true
+        message = nil
+        Task {
+            do {
+                _ = try await API.signIn(key)
+                await store.didSignIn()
+            } catch {
+                message = API.isRejection(error) ? error.localizedDescription
+                    : "Can't reach the Mono-Listen server. (\(error.localizedDescription))"
+            }
+            busy = false
+        }
+    }
+}
+
 // MARK: - Settings
 
 struct SettingsView: View {
@@ -757,6 +827,7 @@ struct SettingsView: View {
     @State private var macDays = 14
     @State private var loaded = false
     @State private var reporting = false
+    @State private var confirmSignOut = false
     @AppStorage("skipForward") private var skipFwd: Double = 30
     @AppStorage("skipBack") private var skipBack: Double = 15
     @EnvironmentObject var player: Player
@@ -765,24 +836,33 @@ struct SettingsView: View {
         Form {
             if let s = store.settings {
                 Section {
-                    Stepper(value: $budget, in: 0...50, step: 0.5) {
-                        LabeledContent("Monthly budget", value: dollars(budget))
+                    if store.isOwner {
+                        Stepper(value: $budget, in: 0...50, step: 0.5) {
+                            LabeledContent("Monthly budget", value: dollars(budget))
+                        }
+                    } else {
+                        LabeledContent("Monthly budget", value: dollars(s.monthly_budget))
                     }
                     LabeledContent("Used this month", value: dollars(s.spent_this_month))
                     LabeledContent("Used in total", value: dollars(s.spent_total))
-                    Picker("When it runs out", selection: $action) {
-                        Text("Wait for next month").tag("wait")
-                        Text("Download with ads").tag("uncut")
+                    if store.isOwner {
+                        Picker("When it runs out", selection: $action) {
+                            Text("Wait for next month").tag("wait")
+                            Text("Download with ads").tag("uncut")
+                        }
                     }
                     if s.waiting_for_budget > 0 {
-                        Text("\(s.waiting_for_budget) episode(s) waiting for budget.")
+                        Text("\(s.waiting_for_budget) episode(s) waiting for your limit to reset.")
                             .font(.footnote).foregroundStyle(.orange)
                     }
                 } header: {
                     Text("Claude ad detection")
                 } footer: {
-                    Text("Each episode costs well under a cent with Haiku. For a hard limit too, set a monthly spend limit at console.anthropic.com under Settings, then Limits.")
+                    if store.isOwner {
+                        Text("Each episode costs well under a cent with Haiku. For a hard limit too, set a monthly spend limit at console.anthropic.com under Settings, then Limits.")
+                    }
                 }
+                if store.isOwner {
                 Section {
                     Picker("Keep audio on the PC", selection: $macDays) {
                         Text("1 day after the phone is done").tag(1)
@@ -796,8 +876,19 @@ struct SettingsView: View {
                 } footer: {
                     Text("Transcripts are kept, so bringing an episode back later costs nothing extra unless you changed its instructions.")
                 }
+                }
+                Section("Account") {
+                    LabeledContent("Signed in as", value: s.user_name ?? "")
+                    if let max = s.max_shows {
+                        LabeledContent("Auto-download shows", value: "\(s.auto_shows ?? 0) of \(max)")
+                    }
+                    if let max = s.max_daily {
+                        LabeledContent("Episodes today", value: "\(s.today ?? 0) of \(max)")
+                    }
+                    Button("Sign Out", role: .destructive) { confirmSignOut = true }
+                }
             } else {
-                Text("Can't reach your PC. Settings appear once it's back.")
+                Text("Can't reach the Mono-Listen server.")
             }
             Section {
                 Picker("Skip forward", selection: $skipFwd) {
@@ -818,6 +909,10 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $reporting) { ReportView(episode: nil, position: nil) }
+        .confirmationDialog("Sign out? Downloaded episodes are removed from this device.",
+                            isPresented: $confirmSignOut, titleVisibility: .visible) {
+            Button("Sign Out", role: .destructive) { store.signOut() }
+        }
         .navigationTitle("Settings")
         .onAppear { load() }
         .onChange(of: store.settings) { _, _ in load() }
