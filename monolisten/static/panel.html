@@ -335,7 +335,7 @@ function activityHtml(d){
       <h4>Shows</h4><div>${shows}</div></div>
     <div><h4>By month</h4><table class="mini"><thead><tr><th>Month</th><th class="n">Usage</th><th class="n">Cost</th><th class="n">Cut for them</th><th class="n">Shared copies</th></tr></thead><tbody>${months}</tbody></table></div></div>
     <h4>Episodes</h4><div class="scroll" style="max-height:340px"><table class="mini"><thead><tr><th>Episode</th><th>How</th><th>Status</th><th class="n">Usage</th><th>When</th><th>Played</th></tr></thead><tbody>${eps}</tbody></table></div>
-    <h4>Problem reports</h4><div>${reps}</div></div>`;
+    <h4>Feedback and problem reports</h4><div>${reps}</div></div>`;
 }
 async function showActivity(){
   document.querySelectorAll("#people tr.detail").forEach(x => x.remove());

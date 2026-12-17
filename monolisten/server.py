@@ -819,7 +819,7 @@ def api_user_activity(token: str, user_id: int, request: Request):
         "WHERE e.requested_by=:u OR ue.user_id IS NOT NULL "
         "OR EXISTS (SELECT 1 FROM usage x WHERE x.episode_id=e.id AND x.user_id=:u) "
         "ORDER BY COALESCE(e.processed_at, e.created_at) DESC LIMIT 200", {"u": user_id}).fetchall()
-    reports = con.execute("SELECT r.at, r.text, ep.title AS episode FROM reports r "
+    reports = con.execute("SELECT r.at, r.text, r.kind, ep.title AS episode FROM reports r "
                           "LEFT JOIN episodes ep ON ep.id=r.episode_id WHERE r.user_id=? "
                           "ORDER BY r.id DESC LIMIT 20", (user_id,)).fetchall()
     months = con.execute(
