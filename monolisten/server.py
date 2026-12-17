@@ -8,6 +8,7 @@ one-offs, listening state and Claude budget; the processed audio is shared, so a
 is cut once however many people follow its show.
 """
 import html
+import json
 import logging
 import os
 import secrets
@@ -25,6 +26,7 @@ from feedgen.feed import FeedGenerator
 
 from . import library, network, sources, users
 from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
+from . import pcinfo
 from .db import connect, inbox_id, month_spend, now, processed_today, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
@@ -839,13 +841,13 @@ def panel(token: str, request: Request):
     admin(token, request)
     if not request.url.path.endswith("/"):
         return RedirectResponse(f"/{token}/panel/", 307)  # relative API paths need the slash
-    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text(encoding="utf-8"))
 
 
 @app.get("/{token}/panel/", response_class=HTMLResponse)
 def panel_slash(token: str, request: Request):
     admin(token, request)
-    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text(encoding="utf-8"))
 
 
 @app.get("/{token}/panel/manifest.json")
@@ -873,6 +875,73 @@ def icon():
     if not ICON.exists():
         raise HTTPException(404)
     return FileResponse(ICON, media_type="image/png")
+
+
+@app.get("/{token}/api/pc")
+def api_pc(token: str, request: Request):
+    """Owner: the server computer's health (battery, disk, CPU, memory, GPU, uptime)."""
+    admin(token, request)
+    return pcinfo.status()
+
+
+def _pc_file(folder: str, name: str):
+    try:
+        return pcinfo.resolve(folder, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/{token}/api/pc/files/{folder}")
+def api_pc_files(token: str, folder: str, request: Request):
+    """Owner: files in one data folder (clean | raw | transcripts | ads)."""
+    admin(token, request)
+    if folder not in pcinfo.FOLDERS:
+        raise HTTPException(404)
+    eps = connect().execute("SELECT e.id, e.slug, e.title, s.title AS show FROM episodes e "
+                            "JOIN shows s ON s.id = e.show_id WHERE e.slug IS NOT NULL").fetchall()
+    return pcinfo.list_files(folder, [dict(e) for e in eps])
+
+
+@app.get("/{token}/api/pc/file/{folder}/{name}")
+def api_pc_file(token: str, folder: str, name: str, request: Request, download: int = 0):
+    """Owner: a file's contents (audio plays in the browser; text opens for editing)."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, filename=name if download else None,
+                        content_disposition_type="attachment" if download else "inline")
+
+
+@app.post("/{token}/api/pc/file/{folder}/{name}")
+async def api_pc_save(token: str, folder: str, name: str, request: Request):
+    """Owner: replace a text file ({"text": ...}). JSON files must still parse."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file() or p.suffix.lower() not in pcinfo.TEXT_EXT:
+        raise HTTPException(400, "Only existing text files can be edited")
+    text = str((await request.json()).get("text", ""))
+    if p.suffix.lower() == ".json":
+        try:
+            json.loads(text)
+        except ValueError as e:
+            raise HTTPException(400, f"Not valid JSON: {e}")
+    p.with_name(p.name + ".bak").write_bytes(p.read_bytes())
+    p.write_text(text, encoding="utf-8")
+    log.info("Edited %s/%s from the panel", folder, name)
+    return {"ok": True, "bytes": p.stat().st_size}
+
+
+@app.post("/{token}/api/pc/delete/{folder}/{name}")
+def api_pc_delete(token: str, folder: str, name: str, request: Request):
+    """Owner: delete a file from a data folder."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file():
+        raise HTTPException(404)
+    p.unlink()
+    log.info("Deleted %s/%s from the panel", folder, name)
+    return {"ok": True}
 
 
 @app.get("/{token}/api/reports")

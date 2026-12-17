@@ -47,6 +47,16 @@ dialog{border:none;border-radius:14px;padding:26px;background:var(--card);color:
 dialog::backdrop{background:rgba(0,0,0,.4)}
 .key{font:600 26px ui-monospace,Menlo,monospace;margin:16px 0 20px;user-select:all}
 ul.reports{list-style:none;margin:0;padding:0}ul.reports li{padding:10px 14px;border-bottom:1px solid var(--line)}ul.reports li:last-child{border:none}
+.pill{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px;background:var(--ok)}.pill.warn{background:var(--warn)}.pill.bad{background:var(--bad)}
+.sub{color:var(--mut);font-size:12px;margin-top:4px}
+.tabs{display:flex;gap:6px;padding:12px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.tabs button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+#files td{font-size:13px}#files td.file{max-width:340px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scroll{max-height:460px;overflow:auto}
+dialog.editor{text-align:left;width:min(900px,92vw)}
+dialog.editor textarea{width:100%;height:60vh;font:12px ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px}
+dialog.editor .bar2{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;align-items:center}
+audio{width:100%;margin-top:10px}
 </style>
 </head>
 <body>
@@ -87,6 +97,22 @@ ul.reports{list-style:none;margin:0;padding:0}ul.reports li{padding:10px 14px;bo
     <div class="card"><label>Downloads</label><b id="network">–</b></div>
   </div>
 
+  <h2>PC</h2>
+  <div class="grid" id="pc">
+    <div class="card"><label>Status</label><b id="pcState">–</b><div class="sub" id="pcHost"></div></div>
+    <div class="card"><label>Power</label><b id="pcPower">–</b><div class="sub" id="pcPowerSub"></div></div>
+    <div class="card"><label>Disk</label><b id="pcDisk">–</b><div class="bar"><i id="pcDiskBar"></i></div></div>
+    <div class="card"><label>CPU · Memory</label><b id="pcCpu">–</b><div class="sub" id="pcMem"></div></div>
+    <div class="card"><label>GPU</label><b id="pcGpu">–</b><div class="sub" id="pcGpuSub"></div></div>
+  </div>
+
+  <h2>Files on the PC</h2>
+  <div class="card">
+    <div class="tabs" id="tabs"></div>
+    <div class="scroll"><table><thead><tr><th>File</th><th>Episode</th><th class="n">Size</th><th>Modified</th><th></th></tr></thead>
+      <tbody id="files"><tr><td class="muted">–</td></tr></tbody></table></div>
+  </div>
+
   <h2>Problem reports</h2>
   <div class="card"><ul class="reports" id="reports"><li class="muted">None</li></ul></div>
 </main>
@@ -94,6 +120,13 @@ ul.reports{list-style:none;margin:0;padding:0}ul.reports li{padding:10px 14px;bo
   <div class="muted" id="keyFor"></div>
   <div class="key" id="keyText"></div>
   <button id="copyKey">Copy</button> <button class="primary" id="closeKey">Done</button>
+</dialog>
+<dialog id="edDlg" class="editor">
+  <b id="edName"></b>
+  <audio id="edAudio" controls hidden></audio>
+  <textarea id="edText" spellcheck="false" hidden></textarea>
+  <div class="bar2"><span class="muted" id="edMsg" style="flex:1"></span>
+    <button id="edDownload">Download</button><button id="edClose">Close</button><button class="primary" id="edSave" hidden>Save</button></div>
 </dialog>
 <div id="toast"></div>
 <script>
@@ -190,6 +223,82 @@ $("keepDays").onchange = () => api("api/settings", {mac_keep_days: +$("keepDays"
 $("budgetAction").onchange = () => api("api/settings", {budget_action: $("budgetAction").value}).then(()=>toast("Saved"));
 document.addEventListener("focusout", () => setTimeout(() => { if (!document.querySelector("#people input:focus") && !document.querySelector('#people [data-act="save"]:not([disabled])')) editing = false }, 0));
 load(); setInterval(load, 30000);
+const gb = b => !b ? "0 KB" : b >= 1e9 ? (b/1e9).toFixed(2) + " GB" : b >= 1e6 ? (b/1e6).toFixed(1) + " MB" : Math.max(1, Math.round(b/1e3)) + " KB";
+const dur = s => { s = Math.floor(s); const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m` };
+let folder = "clean", folders = {};
+async function loadPc(){
+  try {
+    const pc = await api("api/pc");
+    $("pcState").innerHTML = '<span class="pill"></span>Online';
+    $("pcHost").textContent = `${pc.host} · ${pc.os}` + (pc.uptime_s ? ` · up ${dur(pc.uptime_s)}` : "") + ` · server up ${dur(pc.server_uptime_s)}`;
+    const b = pc.battery;
+    if (b) {
+      const cls = !b.plugged ? "bad" : (b.percent !== null && b.percent < 30 ? "warn" : "");
+      $("pcPower").innerHTML = `<span class="pill ${cls}"></span>` + (b.plugged ? (b.charging ? "Charging" : "Plugged in") : "On battery");
+      $("pcPowerSub").textContent = b.percent === null ? "" : `Battery ${b.percent}%`;
+    } else { $("pcPower").textContent = "Plugged in"; $("pcPowerSub").textContent = "" }
+    if (pc.disk) {
+      const used = pc.disk.total - pc.disk.free, pct = 100*used/pc.disk.total;
+      $("pcDisk").textContent = gb(pc.disk.free) + " free";
+      $("pcDiskBar").style.width = pct + "%"; $("pcDiskBar").className = pct > 90 ? "bad" : pct > 75 ? "warn" : "";
+    }
+    $("pcCpu").textContent = pc.cpu_percent === null || pc.cpu_percent === undefined ? "–" : pc.cpu_percent + "%";
+    $("pcMem").textContent = pc.memory ? `Memory ${gb(pc.memory.used)} of ${gb(pc.memory.total)}` : "";
+    const g = pc.gpu;
+    $("pcGpu").textContent = g ? (g.util ?? "–") + "%" : "–";
+    $("pcGpuSub").textContent = g ? `${g.name}` + (g.mem_total_mb ? ` · ${(g.mem_used_mb/1024).toFixed(1)} of ${(g.mem_total_mb/1024).toFixed(0)} GB` : "") + (g.temp_c !== null ? ` · ${g.temp_c}°C` : "") : "";
+    folders = pc.folders;
+    $("tabs").innerHTML = Object.entries(folders).map(([k, f]) =>
+      `<button data-f="${k}" class="${k === folder ? "on" : ""}">${esc(f.label)} · ${f.files} · ${gb(f.bytes)}</button>`).join("");
+  } catch (e) { $("pcState").innerHTML = '<span class="pill bad"></span>Offline' }
+}
+async function loadFiles(){
+  try {
+    const rows = await api("api/pc/files/" + folder);
+    $("files").innerHTML = rows.length ? rows.map(f => `<tr>
+      <td class="file" title="${esc(f.name)}">${esc(f.name)}</td>
+      <td>${f.episode ? esc(f.episode) + `<div class="sub">${esc(f.show || "")}</div>` : '<span class="muted">–</span>'}</td>
+      <td class="n">${gb(f.bytes)}</td>
+      <td class="muted nw">${new Date(f.modified*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}</td>
+      <td class="nw">${f.audio ? `<button data-open="${esc(f.name)}">Play</button>` : f.text ? `<button data-open="${esc(f.name)}">Edit</button>` : ""}
+        <button data-dl="${esc(f.name)}">Download</button>
+        <button class="danger" data-del="${esc(f.name)}">Delete</button></td></tr>`).join("")
+      : '<tr><td class="muted">None</td></tr>';
+  } catch (e) { toast(e.message) }
+}
+const fileUrl = name => `api/pc/file/${folder}/${encodeURIComponent(name)}`;
+$("tabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; folder = b.dataset.f;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b)); loadFiles() };
+let edFile = null;
+$("files").onclick = async e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.dl) { location.href = fileUrl(b.dataset.dl) + "?download=1"; return }
+  if (b.dataset.del) {
+    if (!confirm(`Delete ${b.dataset.del} from the PC? This can't be undone.`)) return;
+    try { await api(`api/pc/delete/${folder}/${encodeURIComponent(b.dataset.del)}`, {}); toast("Deleted"); loadFiles(); loadPc() } catch (err) { toast(err.message) }
+    return;
+  }
+  const name = b.dataset.open; if (!name) return;
+  edFile = {folder, name}; $("edName").textContent = name; $("edMsg").textContent = "";
+  const audio = /\.(mp3|m4a|mp4|webm|opus|ogg|wav)$/i.test(name);
+  $("edAudio").hidden = !audio; $("edText").hidden = audio; $("edSave").hidden = audio;
+  if (audio) { $("edAudio").src = fileUrl(name) }
+  else {
+    $("edText").value = "Loading…";
+    try { const r = await fetch(fileUrl(name)); let t = await r.text();
+      if (/\.json$/i.test(name)) { try { t = JSON.stringify(JSON.parse(t), null, 2) } catch {} }
+      $("edText").value = t } catch (err) { $("edText").value = ""; toast(err.message) }
+  }
+  $("edDlg").showModal();
+};
+$("edClose").onclick = () => { $("edAudio").pause(); $("edAudio").removeAttribute("src"); $("edDlg").close() };
+$("edDownload").onclick = () => { location.href = `api/pc/file/${edFile.folder}/${encodeURIComponent(edFile.name)}?download=1` };
+$("edSave").onclick = async () => {
+  try { await api(`api/pc/file/${edFile.folder}/${encodeURIComponent(edFile.name)}`, {text: $("edText").value});
+    $("edMsg").textContent = "Saved"; loadFiles() } catch (err) { $("edMsg").textContent = err.message }
+};
+loadPc().then(loadFiles); setInterval(loadPc, 30000);
 </script>
 </body>
 </html>
