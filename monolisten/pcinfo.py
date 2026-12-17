@@ -175,6 +175,8 @@ def list_files(folder: str, episodes: list) -> list:
                     "text": f.suffix.lower() in TEXT_EXT and st.st_size <= TEXT_MAX,
                     "audio": f.suffix.lower() in (".mp3", ".m4a", ".mp4", ".webm", ".opus", ".ogg", ".wav"),
                     "episode": ep["title"] if ep else None, "show": ep["show"] if ep else None,
-                    "episode_id": ep["id"] if ep else None})
+                    "episode_id": ep["id"] if ep else None,
+                    "requested_by": ep.get("requested_by") if ep else None,
+                    "shared_with": ep.get("shared_with") if ep else None})
     out.sort(key=lambda r: r["modified"], reverse=True)
     return out

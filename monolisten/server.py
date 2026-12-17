@@ -27,7 +27,8 @@ from feedgen.feed import FeedGenerator
 from . import feedback, library, network, sources, users
 from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
 from . import pcinfo
-from .db import connect, inbox_id, month_spend, now, processed_today, set_setting, setting
+from .db import (charge_shared, connect, inbox_id, month_spend, now, processed_today, real_spend,
+                 set_setting, setting)
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
 PANEL_DIR = PROJECT_DIR / "monolisten" / "static"
@@ -222,12 +223,13 @@ def media(token: str, filename: str, request: Request):
     con = connect()
     # Only audio from shows this user follows (their one-offs included) or asked for.
     allowed = con.execute(
-        "SELECT 1 FROM episodes e WHERE e.clean_file=? AND ("
+        "SELECT e.id FROM episodes e WHERE e.clean_file=? AND ("
         "EXISTS (SELECT 1 FROM user_shows us WHERE us.user_id=? AND us.show_id=e.show_id) OR "
         "EXISTS (SELECT 1 FROM user_episodes ue WHERE ue.user_id=? AND ue.episode_id=e.id))",
         (name, user["id"], user["id"])).fetchone()
     if not allowed or not path.exists():
         raise HTTPException(404)
+    charge_shared(con, user["id"], allowed["id"])
     return FileResponse(path, media_type="audio/mpeg")
 
 
@@ -785,6 +787,57 @@ def api_users(token: str, request: Request):
     return users.summary(connect())
 
 
+@app.get("/{token}/api/spend")
+def api_spend(token: str, request: Request):
+    """Owner: what Claude really cost (shared episodes counted once)."""
+    admin(token, request)
+    con = connect()
+    return {"month": round(month_spend(con), 4), "total": round(real_spend(con), 4)}
+
+
+@app.get("/{token}/api/users/{user_id}/activity")
+def api_user_activity(token: str, user_id: int, request: Request):
+    """Owner: one person's shows, episodes (asked for, shared with them, played) and reports."""
+    admin(token, request)
+    con = connect()
+    u = con.execute("SELECT id, name, created_at, last_seen FROM users WHERE id=?", (user_id,)).fetchone()
+    if not u:
+        raise HTTPException(404)
+    shows = con.execute(
+        "SELECT s.id, s.title, s.kind, us.auto_download, us.created_at FROM user_shows us "
+        "JOIN shows s ON s.id=us.show_id WHERE us.user_id=? AND s.kind!='inbox' ORDER BY s.title",
+        (user_id,)).fetchall()
+    eps = con.execute(
+        "SELECT e.id, e.title, s.title AS show, s.kind AS show_kind, e.status, e.processed_at, e.created_at, "
+        "e.requested_by=:u AS asked, "
+        "(SELECT COALESCE(SUM(cost),0) FROM usage WHERE episode_id=e.id AND user_id=:u) AS charged, "
+        "(SELECT MAX(shared) FROM usage WHERE episode_id=e.id AND user_id=:u) AS shared, "
+        "(SELECT MIN(at) FROM usage WHERE episode_id=e.id AND user_id=:u AND shared=1) AS got_at, "
+        "ue.played_at, ue.keep, ue.hidden, ue.available_at "
+        "FROM episodes e JOIN shows s ON s.id=e.show_id "
+        "LEFT JOIN user_episodes ue ON ue.episode_id=e.id AND ue.user_id=:u "
+        "WHERE e.requested_by=:u OR ue.user_id IS NOT NULL "
+        "OR EXISTS (SELECT 1 FROM usage x WHERE x.episode_id=e.id AND x.user_id=:u) "
+        "ORDER BY COALESCE(e.processed_at, e.created_at) DESC LIMIT 200", {"u": user_id}).fetchall()
+    reports = con.execute("SELECT r.at, r.text, r.kind, ep.title AS episode FROM reports r "
+                          "LEFT JOIN episodes ep ON ep.id=r.episode_id WHERE r.user_id=? "
+                          "ORDER BY r.id DESC LIMIT 20", (user_id,)).fetchall()
+    months = con.execute(
+        "SELECT substr(at,1,7) AS month, SUM(cost) AS usage, SUM(CASE WHEN shared=0 THEN cost ELSE 0 END) AS cost, "
+        "SUM(shared=0) AS cut, SUM(shared=1) AS shared FROM usage WHERE user_id=? "
+        "GROUP BY month ORDER BY month DESC LIMIT 12", (user_id,)).fetchall()
+    days = con.execute(
+        "SELECT substr(at,1,10) AS day, SUM(cost) AS usage, SUM(CASE WHEN shared=0 THEN cost ELSE 0 END) AS cost, "
+        "COUNT(*) AS episodes FROM usage WHERE user_id=? AND at >= date('now','-29 days') "
+        "GROUP BY day ORDER BY day", (user_id,)).fetchall()
+    played = con.execute("SELECT substr(played_at,1,10) AS day, COUNT(*) AS n FROM user_episodes "
+                         "WHERE user_id=? AND played_at >= date('now','-29 days') GROUP BY day",
+                         (user_id,)).fetchall()
+    return {"user": dict(u), "shows": [dict(r) for r in shows], "episodes": [dict(r) for r in eps],
+            "reports": [dict(r) for r in reports], "months": [dict(r) for r in months],
+            "days": [dict(r) for r in days], "played": {r["day"]: r["n"] for r in played}}
+
+
 def _limit(v):
     """JSON limit: null or "" = no limit, else a whole number >= 0."""
     return None if v is None or v == "" else max(0, int(v))
@@ -912,8 +965,12 @@ def api_pc_files(token: str, folder: str, request: Request):
     admin(token, request)
     if folder not in pcinfo.FOLDERS:
         raise HTTPException(404)
-    eps = connect().execute("SELECT e.id, e.slug, e.title, s.title AS show FROM episodes e "
-                            "JOIN shows s ON s.id = e.show_id WHERE e.slug IS NOT NULL").fetchall()
+    eps = connect().execute(
+        "SELECT e.id, e.slug, e.title, s.title AS show, u.name AS requested_by, "
+        "(SELECT GROUP_CONCAT(DISTINCT x.name) FROM usage g JOIN users x ON x.id=g.user_id "
+        " WHERE g.episode_id=e.id AND g.shared=1) AS shared_with "
+        "FROM episodes e JOIN shows s ON s.id = e.show_id LEFT JOIN users u ON u.id = e.requested_by "
+        "WHERE e.slug IS NOT NULL").fetchall()
     return pcinfo.list_files(folder, [dict(e) for e in eps])
 
 

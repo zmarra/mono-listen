@@ -151,6 +151,9 @@ def connect() -> sqlite3.Connection:
     for table in ("usage", "reports", "pending_links"):
         if "user_id" not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+    if "shared" not in {r["name"] for r in con.execute("PRAGMA table_info(usage)")}:
+        # 1 = an already-cut episode someone else got: counts on their budget, cost nothing extra
+        con.execute("ALTER TABLE usage ADD COLUMN shared INTEGER DEFAULT 0")
     # Feedback (0.3): reports are problem reports or general feedback, copied to a Google Sheet.
     rep_cols = {r["name"] for r in con.execute("PRAGMA table_info(reports)")}
     if "kind" not in rep_cols:
@@ -187,13 +190,38 @@ def setting(con, key: str) -> str:
 
 
 def month_spend(con, user_id: int | None = None) -> float:
-    """Claude spend this calendar month: one user's, or everyone's when user_id is None."""
+    """Claude usage this calendar month: one user's (shared episodes count in full for each
+    person who gets them), or what it really cost when user_id is None."""
     start = datetime.now(timezone.utc).strftime("%Y-%m-01")
     if user_id is None:
-        return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ?",
+        return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ? AND shared=0",
                            (start,)).fetchone()[0]
     return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ? AND user_id=?",
                        (start, user_id)).fetchone()[0]
+
+
+def real_spend(con) -> float:
+    """What Claude has really cost, all time (shared episodes counted once)."""
+    return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE shared=0").fetchone()[0]
+
+
+def charge_shared(con, user_id: int, episode_id: int) -> float:
+    """The first time someone gets an episode another person had cut, put its full cut cost
+    on their budget too. Returns the amount charged (0 if already charged or theirs)."""
+    ep = con.execute("SELECT requested_by FROM episodes WHERE id=?", (episode_id,)).fetchone()
+    if not ep or ep["requested_by"] == user_id:
+        return 0.0
+    if con.execute("SELECT 1 FROM usage WHERE episode_id=? AND user_id=?",
+                   (episode_id, user_id)).fetchone():
+        return 0.0
+    cost = con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE episode_id=? AND shared=0",
+                       (episode_id,)).fetchone()[0]
+    if cost <= 0:
+        return 0.0
+    con.execute("INSERT INTO usage (at, episode_id, cost, user_id, shared) VALUES (?,?,?,?,1)",
+                (now(), episode_id, cost, user_id))
+    con.commit()
+    return cost
 
 
 def local_day_start() -> str:
