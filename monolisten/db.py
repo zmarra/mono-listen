@@ -154,6 +154,14 @@ def connect() -> sqlite3.Connection:
     if "shared" not in {r["name"] for r in con.execute("PRAGMA table_info(usage)")}:
         # 1 = an already-cut episode someone else got: counts on their budget, cost nothing extra
         con.execute("ALTER TABLE usage ADD COLUMN shared INTEGER DEFAULT 0")
+    # Feedback (0.3): reports are problem reports or general feedback, copied to a Google Sheet.
+    rep_cols = {r["name"] for r in con.execute("PRAGMA table_info(reports)")}
+    if "kind" not in rep_cols:
+        con.execute("ALTER TABLE reports ADD COLUMN kind TEXT DEFAULT 'problem'")  # problem | feedback
+    if "app_version" not in rep_cols:
+        con.execute("ALTER TABLE reports ADD COLUMN app_version TEXT DEFAULT ''")
+    if "sheet_at" not in rep_cols:  # when it reached the feedback Sheet (NULL = not yet)
+        con.execute("ALTER TABLE reports ADD COLUMN sheet_at TEXT")
     con.commit()
     return con
 

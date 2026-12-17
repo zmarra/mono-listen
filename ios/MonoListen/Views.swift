@@ -327,6 +327,46 @@ struct ReportView: View {
     }
 }
 
+// MARK: - Send feedback
+
+struct FeedbackView: View {
+    @Environment(\.dismiss) var dismiss
+    @State private var text = ""
+    @State private var sending = false
+    @State private var error: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Feedback") {
+                    TextEditor(text: $text).frame(minHeight: 180)
+                }
+                if let error { Text(error).foregroundStyle(.red).font(.footnote) }
+            }
+            .navigationTitle("Send feedback")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(sending ? "Sending..." : "Send") {
+                        sending = true
+                        Task {
+                            do {
+                                try await API.feedback(text)
+                                dismiss()
+                            } catch {
+                                self.error = error.localizedDescription
+                            }
+                            sending = false
+                        }
+                    }
+                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                }
+            }
+        }
+    }
+}
+
 struct QueueRow: View {
     @EnvironmentObject var store: Store
     let show: Show
@@ -827,6 +867,7 @@ struct SettingsView: View {
     @State private var macDays = 14
     @State private var loaded = false
     @State private var reporting = false
+    @State private var sendingFeedback = false
     @State private var confirmSignOut = false
     @AppStorage("skipForward") private var skipFwd: Double = 30
     @AppStorage("skipBack") private var skipBack: Double = 15
@@ -903,6 +944,7 @@ struct SettingsView: View {
                 Text("Also used by the lock screen, headphones and your car's forward and back buttons.")
             }
             Section {
+                Button { sendingFeedback = true } label: { Label("Send feedback", systemImage: "bubble.left") }
                 Button { reporting = true } label: { Label("Report a problem", systemImage: "flag") }
                 Link(destination: URL(string: "https://venmo.com/u/zmarra")!) {
                     Label("Tip the developer", systemImage: "heart")
@@ -912,6 +954,7 @@ struct SettingsView: View {
             }
         }
         .sheet(isPresented: $reporting) { ReportView(episode: nil, position: nil) }
+        .sheet(isPresented: $sendingFeedback) { FeedbackView() }
         .confirmationDialog("Sign out? Downloaded episodes are removed from this device.",
                             isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign Out", role: .destructive) { store.signOut() }

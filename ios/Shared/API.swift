@@ -148,10 +148,21 @@ enum API {
     }
 
     static func report(_ text: String, episodeID: Int?, position: Double?) async throws {
-        var body: [String: Any] = ["text": text]
+        var body: [String: Any] = ["text": text, "app_version": appVersion]
         if let episodeID { body["episode_id"] = episodeID }
         if let position { body["position"] = position }
         try await post("api/report", body: body)
+    }
+
+    static func feedback(_ text: String) async throws {
+        try await post("api/feedback", body: ["text": text, "app_version": appVersion])
+    }
+
+    /// "1.0 (101)": marketing version and build number.
+    static var appVersion: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(v) (\(b))"
     }
 
     static func unsubscribe(_ showID: Int) async throws {

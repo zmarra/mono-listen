@@ -24,7 +24,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse, Response
 from feedgen.feed import FeedGenerator
 
-from . import library, network, sources, users
+from . import feedback, library, network, sources, users
 from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
 from . import pcinfo
 from .db import (charge_shared, connect, inbox_id, month_spend, now, processed_today, real_spend,
@@ -118,6 +118,7 @@ def worker(stop: threading.Event) -> None:
             library.poll()
             while not stop.is_set() and library.process_next():
                 pass
+            feedback.push_pending()  # retries any that didn't reach the Sheet
             if time.time() - last_cleanup > 3600:
                 library.cleanup()
                 last_cleanup = time.time()
@@ -472,20 +473,34 @@ def api_episode_detail(token: str, ep_id: int, request: Request):
             "published": e["published"]}
 
 
-@app.post("/{token}/api/report")
-async def api_report(token: str, request: Request):
-    """Report a problem: {"text": "...", "episode_id": 12, "position": 754.2}"""
+async def _save_report(token: str, request: Request, kind: str):
     user = check(token, request)
     body = await request.json()
     text = str(body.get("text", "")).strip()[:4000]
     if not text:
-        raise HTTPException(400, "Empty report")
+        raise HTTPException(400, "Empty message")
     con = connect()
-    con.execute("INSERT INTO reports (at, episode_id, position, text, user_id) VALUES (?,?,?,?,?)",
-                (now(), body.get("episode_id"), body.get("position"), text, user["id"]))
+    con.execute("INSERT INTO reports (at, episode_id, position, text, user_id, kind, app_version) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (now(), body.get("episode_id"), body.get("position"), text, user["id"], kind,
+                 str(body.get("app_version", ""))[:40]))
     con.commit()
-    log.info("Problem reported: %s", text[:120])
+    log.info("%s from %s: %s", "Feedback" if kind == "feedback" else "Problem reported",
+             user["name"], text[:120])
+    feedback.push_soon()
     return {"ok": True}
+
+
+@app.post("/{token}/api/report")
+async def api_report(token: str, request: Request):
+    """Report a problem: {"text": "...", "episode_id": 12, "position": 754.2, "app_version": "1.0 (101)"}"""
+    return await _save_report(token, request, "problem")
+
+
+@app.post("/{token}/api/feedback")
+async def api_feedback(token: str, request: Request):
+    """General feedback from Settings: {"text": "...", "app_version": "1.0 (101)"}"""
+    return await _save_report(token, request, "feedback")
 
 
 def _settings(con, user) -> dict:
@@ -1006,7 +1021,7 @@ def api_reports(token: str, request: Request):
     """Owner: latest problem reports."""
     admin(token, request)
     rows = connect().execute(
-        "SELECT r.at, r.text, r.position, ep.title AS episode, u.name AS user FROM reports r "
+        "SELECT r.at, r.text, r.position, r.kind, ep.title AS episode, u.name AS user FROM reports r "
         "LEFT JOIN episodes ep ON ep.id = r.episode_id LEFT JOIN users u ON u.id = r.user_id "
         "ORDER BY r.id DESC LIMIT 50").fetchall()
     return [dict(r) for r in rows]

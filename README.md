@@ -96,6 +96,18 @@ File > Add to Dock makes it a Mac app), or on the server:
 To reach the server from outside Tailscale, `scripts\windows-funnel.ps1` publishes it with
 Tailscale Funnel at `https://<pc>.<tailnet>.ts.net/`. Wrong keys are rate limited.
 
+## Feedback
+
+Settings > Send feedback, and Report a problem (player, episode details, Settings), are
+saved on the server and listed in the control panel. To also get them in a Google Sheet:
+
+1. Make a Sheet, open Extensions > Apps Script, paste `tools/feedback-sheet.gs`, save.
+2. Deploy > New deployment > Web app; Execute as: Me; Who has access: Anyone. Authorize.
+3. Put the web app URL in `.env` as `MONOLISTEN_FEEDBACK_URL` and restart the server.
+
+New reports appear as rows within seconds; any that can't be sent are retried every minute.
+The URL works like a password: keep it in `.env` only.
+
 ## One-off command line use
 
     python -m monolisten.run "<rss, Apple Podcasts, YouTube or Rumble url>"
