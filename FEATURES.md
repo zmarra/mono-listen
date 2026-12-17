@@ -101,6 +101,7 @@ Ideas for much later, not on the active roadmap.
 - [x] Speed per show (or for all shows) with 0.05x steps, presets, and a smooth speed sheet
 - [x] Special instructions are ads-only (no cutting of non-ad content)
 - [x] Report a problem (from the player, an episode's details, or Settings); reports listed on the Mac's status page
+- [x] Send feedback from Settings; feedback and problem reports also land in a Google Sheet
 - [x] Notification when a new cut episode finishes downloading
 - [x] Car steering-wheel / headphone next and previous buttons skip forward and back; skip lengths are a setting
 - [x] Server moved to the Windows PC laptop (RTX 4060 GPU Whisper), running 24/7; the Mac only does the nightly app reinstall
