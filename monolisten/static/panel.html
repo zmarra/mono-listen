@@ -15,7 +15,7 @@ body{margin:0;font:14px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-s
 header{display:flex;align-items:center;gap:16px;padding:18px 28px;border-bottom:1px solid var(--line);background:var(--card);position:sticky;top:0;z-index:2}
 header h1{font-size:18px;margin:0;flex:1}
 .stat{text-align:right}.stat b{display:block;font-size:17px;font-variant-numeric:tabular-nums}.stat span{color:var(--mut);font-size:12px}
-main{max-width:1180px;margin:0 auto;padding:24px 28px 60px}
+main{max-width:1400px;margin:0 auto;padding:24px 28px 60px}
 h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut);margin:28px 0 10px}
 .card{background:var(--card);border-radius:12px;border:1px solid var(--line);overflow:hidden}
 table{width:100%;border-collapse:collapse}
@@ -57,22 +57,31 @@ dialog.editor{text-align:left;width:min(900px,92vw)}
 dialog.editor textarea{width:100%;height:60vh;font:12px ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px}
 dialog.editor .bar2{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;align-items:center}
 audio{width:100%;margin-top:10px}
+a.who{color:inherit;text-decoration:none}a.who:hover{color:var(--acc);text-decoration:underline}
+tr.detail>td{background:var(--bg);padding:14px 18px 18px}
+.act h4{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--mut);letter-spacing:.04em}
+.actgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px}
+table.mini td,table.mini th{font-size:13px;padding:6px 8px}
+a.who::before{content:"▸ ";color:var(--mut);font-size:11px}a.who.open::before{content:"▾ "}
+.chart{display:flex;align-items:flex-end;gap:3px;height:90px;border-bottom:1px solid var(--line);padding-top:6px}
+.chart div{flex:1;background:var(--acc);border-radius:2px 2px 0 0;min-height:1px;opacity:.85}
+.chart div.zero{background:var(--line)}
 </style>
 </head>
 <body>
 <header>
   <h1>MonoListen Control</h1>
-  <div class="stat"><b id="sMonth">–</b><span>spent this month</span></div>
-  <div class="stat"><b id="sTotal">–</b><span>spent in total</span></div>
+  <div class="stat"><b id="sMonth">–</b><span>cost this month</span></div>
+  <div class="stat"><b id="sTotal">–</b><span>cost in total</span></div>
   <div class="stat"><b id="sPeople">–</b><span>people</span></div>
   <div class="stat"><b id="sServer">–</b><span>server</span></div>
 </header>
 <main>
   <h2>People</h2>
-  <div class="card">
+  <div class="card" style="overflow-x:auto">
     <table>
       <thead><tr>
-        <th>Person</th><th class="n">This month</th><th>Monthly budget</th><th class="n">Total</th>
+        <th>Person</th><th class="n">Usage<br>this month</th><th>Monthly budget</th><th class="n">Cost<br>this month</th><th class="n">Total<br>usage / cost</th>
         <th class="n">Episodes<br>this month</th><th>Episodes today<br>/ per day</th><th>Auto-download<br>shows / limit</th>
         <th class="n">Shows</th><th class="n">Waiting</th><th>Last seen</th><th></th>
       </tr></thead>
@@ -109,7 +118,7 @@ audio{width:100%;margin-top:10px}
   <h2>Files on the PC</h2>
   <div class="card">
     <div class="tabs" id="tabs"></div>
-    <div class="scroll"><table><thead><tr><th>File</th><th>Episode</th><th class="n">Size</th><th>Modified</th><th></th></tr></thead>
+    <div class="scroll"><table><thead><tr><th>File</th><th>Episode</th><th>Queued by</th><th class="n">Size</th><th>Modified</th><th></th></tr></thead>
       <tbody id="files"><tr><td class="muted">–</td></tr></tbody></table></div>
   </div>
 
@@ -156,10 +165,11 @@ function row(u){
      ${u.revoked ? `<button data-act="restore" data-id="${u.id}">Restore</button>`
                  : `<button class="danger" data-act="revoke" data-id="${u.id}" data-name="${esc(u.name)}">Revoke</button>`}`;
   return `<tr class="${u.revoked ? "revoked" : ""}" data-id="${u.id}">
-    <td><span class="name">${esc(u.name)}</span>${tags}</td>
+    <td class="nw"><a href="#" class="name who" data-id="${u.id}">${esc(u.name)}</a>${tags}</td>
     <td class="n">${money(u.spent_this_month)}<div class="bar"><i class="${cls}" style="width:${pct}%"></i></div></td>
     <td>$<input class="num" data-f="monthly_budget" value="${u.monthly_budget.toFixed(2)}"></td>
-    <td class="n">${money(u.spent_total)}</td>
+    <td class="n">${money(u.cost_this_month ?? u.spent_this_month)}</td>
+    <td class="n nw">${money(u.spent_total)} / ${money(u.cost_total ?? u.spent_total)}</td>
     <td class="n">${u.episodes_month}</td>
     <td class="nw">${u.today} / <input class="num" data-f="max_daily" value="${lim(u.max_daily)}" placeholder="∞" ${ro}></td>
     <td class="nw">${u.auto_shows} / <input class="num" data-f="max_shows" value="${lim(u.max_shows)}" placeholder="∞" ${ro}></td>
@@ -173,9 +183,9 @@ async function load(){
   if (editing) return;
   try {
     const [people, lib] = await Promise.all([api("api/users"), api("api/library?catalog=0")]);
-    $("people").innerHTML = people.map(row).join("");
-    const month = people.reduce((a,u)=>a+u.spent_this_month,0), total = people.reduce((a,u)=>a+u.spent_total,0);
-    $("sMonth").textContent = money(month); $("sTotal").textContent = money(total);
+    $("people").innerHTML = people.map(row).join(""); showActivity();
+    const sp = await api("api/spend");
+    $("sMonth").textContent = money(sp.month); $("sTotal").textContent = money(sp.total);
     $("sPeople").textContent = people.filter(u=>!u.revoked).length;
     const s = lib.settings;
     $("sServer").textContent = s.server_version || "ok";
@@ -259,6 +269,7 @@ async function loadFiles(){
     $("files").innerHTML = rows.length ? rows.map(f => `<tr>
       <td class="file" title="${esc(f.name)}">${esc(f.name)}</td>
       <td>${f.episode ? esc(f.episode) + `<div class="sub">${esc(f.show || "")}</div>` : '<span class="muted">–</span>'}</td>
+      <td>${f.requested_by ? esc(f.requested_by) : '<span class="muted">–</span>'}${f.shared_with ? `<div class="sub">also ${esc(f.shared_with.split(",").join(", "))}</div>` : ""}</td>
       <td class="n">${gb(f.bytes)}</td>
       <td class="muted nw">${new Date(f.modified*1000).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"})}</td>
       <td class="nw">${f.audio ? `<button data-open="${esc(f.name)}">Play</button>` : f.text ? `<button data-open="${esc(f.name)}">Edit</button>` : ""}
@@ -298,6 +309,48 @@ $("edSave").onclick = async () => {
   try { await api(`api/pc/file/${edFile.folder}/${encodeURIComponent(edFile.name)}`, {text: $("edText").value});
     $("edMsg").textContent = "Saved"; loadFiles() } catch (err) { $("edMsg").textContent = err.message }
 };
+const when = t => t ? new Date(t).toLocaleString([], {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"}) : "";
+let openId = null;
+function activityHtml(d){
+  const byDay = Object.fromEntries(d.days.map(x => [x.day, x])), daysList = [];
+  for (let i = 29; i >= 0; i--) daysList.push(new Date(Date.now() - i*864e5).toISOString().slice(0,10));
+  const mx = Math.max(0.0001, ...d.days.map(x => x.usage));
+  const chart = daysList.map(k => { const x = byDay[k], v = x ? x.usage : 0;
+    return `<div class="${v ? "" : "zero"}" style="height:${v ? Math.max(4, 100*v/mx) : 1}%" title="${k}: ${money(v)} usage, ${x ? x.episodes : 0} episodes, ${d.played[k] || 0} played"></div>` }).join("");
+  const sum = f => d.days.reduce((a,x)=>a+x[f],0), p30 = Object.values(d.played).reduce((a,n)=>a+n,0);
+  const months = d.months.length ? d.months.map(m => `<tr><td>${esc(m.month)}</td><td class="n">${money(m.usage)}</td><td class="n">${money(m.cost)}</td><td class="n">${m.cut}</td><td class="n">${m.shared}</td></tr>`).join("") : '<tr><td class="muted">None</td></tr>';
+  const shows = d.shows.length ? d.shows.map(s => esc(s.title) + (s.auto_download ? " <span class='tag'>auto</span>" : "")).join(" · ") : "None";
+  const eps = d.episodes.length ? d.episodes.map(x => `<tr>
+    <td>${esc(x.title)}<div class="sub">${esc(x.show_kind === "inbox" ? "One-off" : x.show)}</div></td>
+    <td class="nw">${x.asked ? "Queued" : x.shared ? "Shared copy" : "Followed show"}</td>
+    <td>${esc(x.hidden ? "deleted" : x.status)}</td>
+    <td class="n">${x.charged ? money(x.charged) : ""}</td>
+    <td class="muted nw">${when(x.got_at || x.processed_at || x.created_at)}</td>
+    <td class="muted nw">${when(x.played_at)}${x.keep ? " · kept" : ""}</td></tr>`).join("") : '<tr><td class="muted">None</td></tr>';
+  const reps = d.reports.length ? d.reports.map(r => `${esc(when(r.at))}: ${esc(r.text)}${r.episode ? ` <span class="muted">(${esc(r.episode)})</span>` : ""}`).join("<br>") : "None";
+  return `<div class="act">
+    <div class="sub">Added ${esc((d.user.created_at || "").slice(0,10))} · last seen ${esc(when(d.user.last_seen))}</div>
+    <div class="actgrid"><div><h4>Last 30 days</h4><div class="chart">${chart}</div>
+      <div class="sub">${money(sum("usage"))} usage · ${money(sum("cost"))} cost · ${sum("episodes")} episodes · ${p30} played</div>
+      <h4>Shows</h4><div>${shows}</div></div>
+    <div><h4>By month</h4><table class="mini"><thead><tr><th>Month</th><th class="n">Usage</th><th class="n">Cost</th><th class="n">Cut for them</th><th class="n">Shared copies</th></tr></thead><tbody>${months}</tbody></table></div></div>
+    <h4>Episodes</h4><div class="scroll" style="max-height:340px"><table class="mini"><thead><tr><th>Episode</th><th>How</th><th>Status</th><th class="n">Usage</th><th>When</th><th>Played</th></tr></thead><tbody>${eps}</tbody></table></div>
+    <h4>Problem reports</h4><div>${reps}</div></div>`;
+}
+async function showActivity(){
+  document.querySelectorAll("#people tr.detail").forEach(x => x.remove());
+  document.querySelectorAll("#people a.who").forEach(a => a.classList.toggle("open", a.dataset.id === String(openId)));
+  if (openId === null) return;
+  const tr = document.querySelector(`#people tr[data-id="${openId}"]`); if (!tr) return;
+  const det = document.createElement("tr"); det.className = "detail";
+  det.innerHTML = `<td colspan="${tr.children.length}"><span class="muted">Loading…</span></td>`; tr.after(det);
+  try { det.firstElementChild.innerHTML = activityHtml(await api(`api/users/${openId}/activity`)) }
+  catch (err) { det.firstElementChild.textContent = err.message }
+}
+$("people").addEventListener("click", e => {
+  const a = e.target.closest("a.who"); if (!a) return; e.preventDefault();
+  openId = String(openId) === a.dataset.id ? null : a.dataset.id; showActivity();
+});
 loadPc().then(loadFiles); setInterval(loadPc, 30000);
 </script>
 </body>

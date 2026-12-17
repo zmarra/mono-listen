@@ -186,8 +186,13 @@ def summary(con) -> list[dict]:
             "episodes_month": q("SELECT COUNT(*) FROM episodes WHERE requested_by=? "
                                 "AND processed_at >= ?", month),
             "waiting": q("SELECT COUNT(*) FROM episodes WHERE requested_by=? AND status='budget'"),
-            "spent_this_month": round(month_spend(con, uid), 4),
+            "spent_this_month": round(month_spend(con, uid), 4),  # usage: counts against the budget
             "spent_total": round(q("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE user_id=?"), 4),
+            # What their own requests really cost (episodes shared with them are not included)
+            "cost_this_month": round(q("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE user_id=? "
+                                       "AND shared=0 AND at >= ?", month), 4),
+            "cost_total": round(q("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE user_id=? AND shared=0"), 4),
+            "shared_month": q("SELECT COUNT(*) FROM usage WHERE user_id=? AND shared=1 AND at >= ?", month),
         })
     return out
 
