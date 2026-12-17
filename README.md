@@ -88,7 +88,7 @@ storage and ad instructions.
 Manage people in the control panel, `https://<server>/<owner key>/panel/` (in Safari,
 File > Add to Dock makes it a Mac app), or on the server:
 
-    python -m monolisten.users add "Sam" --budget 2 --shows 2   # prints Sam's login key
+    python -m monolisten.users add "Sam" --budget 2 --shows 1   # prints Sam's login key
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
     python -m monolisten.users addkey <id> --words      # an extra, memorable key (Name-word-word-word)

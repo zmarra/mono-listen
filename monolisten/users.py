@@ -9,7 +9,7 @@ server stores only its SHA-256 hash. Failed logins are rate limited per client a
 The owner's key is the original MONOLISTEN_TOKEN, so existing devices keep working.
 
 Command line (on the server):
-    python -m monolisten.users add "Sam" [--budget 2] [--shows 2] [--daily 5]
+    python -m monolisten.users add "Sam" [--budget 2] [--shows 1] [--daily 5]
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
     python -m monolisten.users newkey <id>      # replace someone's key
@@ -29,7 +29,7 @@ from .db import connect, get_setting, month_spend, now, processed_today
 
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i
 FRIEND_BUDGET = 2.0
-FRIEND_SHOWS = 2   # shows with auto-download on
+FRIEND_SHOWS = 1   # shows with auto-download on
 FRIEND_DAILY = 5   # episodes processed per day
 
 # Failed logins: at most PER_CLIENT per client address and GLOBAL in all, per WINDOW seconds.
