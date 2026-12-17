@@ -9,7 +9,7 @@ from . import network, sources
 from .classify import classify
 from .common import ADS, CLEAN, RAW, audio_path, keep_awake, slugify
 from .cut import cut, duration
-from .db import connect, get_setting, inbox_id, month_spend, now, setting
+from .db import connect, get_setting, inbox_id, month_spend, now, processed_today, setting
 from .fetch import fetch
 from .plan import cut_plan
 from .transcribe import transcribe
@@ -45,20 +45,24 @@ def _user_episode(con, user_id: int, ep_id: int, **fields) -> None:
                     (*fields.values(), user_id, ep_id))
 
 
-def _check_show_limit(con, user_id: int) -> None:
+def auto_shows(con, user_id: int) -> int:
+    return con.execute("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
+                       "WHERE us.user_id=? AND s.kind!='inbox' AND us.auto_download=1",
+                       (user_id,)).fetchone()[0]
+
+
+def can_auto(con, user_id: int) -> bool:
+    """Room for one more auto-download show under this user's limit?"""
     u = con.execute("SELECT max_shows FROM users WHERE id=?", (user_id,)).fetchone()
-    if u is None or u["max_shows"] is None:
-        return
-    n = con.execute("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
-                    "WHERE us.user_id=? AND s.kind!='inbox'", (user_id,)).fetchone()[0]
-    if n >= u["max_shows"]:
-        raise ValueError(f"You can follow up to {u['max_shows']} shows. "
-                         "Unsubscribe from one first, or add single episodes instead.")
+    return u is None or u["max_shows"] is None or auto_shows(con, user_id) < u["max_shows"]
 
 
 def _follow(con, user_id: int, show_id: int) -> None:
-    con.execute("INSERT OR IGNORE INTO user_shows (user_id, show_id, created_at) VALUES (?,?,?)",
-                (user_id, show_id, now()))
+    """Follow a show. New episodes download automatically if the user is under their
+    auto-download limit; otherwise they appear on the show page to pick by hand."""
+    auto = int(can_auto(con, user_id))
+    con.execute("INSERT OR IGNORE INTO user_shows (user_id, show_id, auto_download, created_at) "
+                "VALUES (?,?,?,?)", (user_id, show_id, auto, now()))
     con.execute("UPDATE shows SET subscribed=1 WHERE id=?", (show_id,))
 
 
@@ -75,7 +79,6 @@ def subscribe(url: str, user_id: int) -> dict:
         if con.execute("SELECT 1 FROM user_shows WHERE user_id=? AND show_id=?",
                        (user_id, row["id"])).fetchone():
             return {"show_id": row["id"], "title": show.title, "already": True}
-        _check_show_limit(con, user_id)
         _follow(con, user_id, row["id"])
         # Someone else already follows it: bring its newest episode to this user too.
         _insert_eps(con, row["id"], show.episodes, lambda i: "skipped")
@@ -85,7 +88,6 @@ def subscribe(url: str, user_id: int) -> dict:
             make_available(con, newest, user_id)
         con.commit()
         return {"show_id": row["id"], "title": show.title}
-    _check_show_limit(con, user_id)
     base = slugify(show.title, 50)
     feed_slug, n = base, 2
     while con.execute("SELECT 1 FROM shows WHERE feed_slug=?", (feed_slug,)).fetchone():
@@ -170,6 +172,20 @@ def resolve_pending() -> None:
         con.commit()
 
 
+def _user(con, user_id):
+    return (con.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            if user_id else None) or con.execute(
+        "SELECT * FROM users WHERE is_admin=1 ORDER BY id LIMIT 1").fetchone()
+
+
+def over_daily(con, user_id) -> bool:
+    """Has this user had their episodes-per-day allowance processed already today?"""
+    u = _user(con, user_id)
+    if u is None or u["max_daily"] is None:
+        return False
+    return processed_today(con, u["id"]) >= u["max_daily"]
+
+
 def over_budget(con, user_id) -> bool:
     """Has this user used up their monthly Claude budget? (Episodes nobody asked for
     count against the owner.)"""
@@ -185,9 +201,9 @@ def poll(force: bool = False) -> int:
     if not network.allowed():
         return 0
     con = connect()
-    # New month or a higher budget: let waiting episodes through.
+    # New day or month, or a higher limit: let waiting episodes through.
     for e in con.execute("SELECT id, requested_by FROM episodes WHERE status='budget'").fetchall():
-        if not over_budget(con, e["requested_by"]):
+        if not over_budget(con, e["requested_by"]) and not over_daily(con, e["requested_by"]):
             con.execute("UPDATE episodes SET status='new' WHERE id=?", (e["id"],))
     con.commit()
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=POLL_MINUTES)).isoformat()
@@ -274,6 +290,10 @@ def process_next() -> bool:
     ep = con.execute("SELECT * FROM episodes WHERE status='new' ORDER BY id LIMIT 1").fetchone()
     if not ep or not network.allowed():
         return False
+    if over_daily(con, ep["requested_by"]):  # waits until tomorrow (released by poll)
+        con.execute("UPDATE episodes SET status='budget' WHERE id=?", (ep["id"],))
+        con.commit()
+        return True
     con.execute("UPDATE episodes SET status='processing', error=NULL WHERE id=?", (ep["id"],))
     con.commit()
     log.info("Processing: %s", ep["title"])

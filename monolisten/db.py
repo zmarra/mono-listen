@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS users (
     key_hash TEXT UNIQUE NOT NULL,   -- sha256 of the lower-cased login key; the key itself isn't stored
     is_admin INTEGER DEFAULT 0,
     monthly_budget REAL DEFAULT 2.0, -- dollars of Claude ad detection per calendar month
-    max_shows INTEGER DEFAULT 2,     -- subscriptions allowed (NULL = no limit)
+    max_shows INTEGER DEFAULT 2,     -- shows with auto-download on (NULL = no limit)
+    max_daily INTEGER DEFAULT 5,     -- episodes processed for them per day (NULL = no limit)
     created_at TEXT,
     last_seen TEXT,
     revoked_at TEXT
@@ -139,6 +140,9 @@ def connect() -> sqlite3.Connection:
         con.execute("ALTER TABLE shows ADD COLUMN owner_user_id INTEGER")
     if "requested_by" not in ep_cols:
         con.execute("ALTER TABLE episodes ADD COLUMN requested_by INTEGER")
+    if "max_daily" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN max_daily INTEGER DEFAULT 5")
+        con.execute("UPDATE users SET max_daily=NULL WHERE is_admin=1")  # the owner: no limit
     for table in ("usage", "reports", "pending_links"):
         if "user_id" not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
@@ -177,6 +181,19 @@ def month_spend(con, user_id: int | None = None) -> float:
                            (start,)).fetchone()[0]
     return con.execute("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE at >= ? AND user_id=?",
                        (start, user_id)).fetchone()[0]
+
+
+def local_day_start() -> str:
+    """Midnight today in the server's time zone, as a UTC timestamp like now()."""
+    local = datetime.now().astimezone()
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return midnight.astimezone(timezone.utc).isoformat(timespec="seconds")
+
+
+def processed_today(con, user_id: int) -> int:
+    """Episodes processed for this user since local midnight."""
+    return con.execute("SELECT COUNT(*) FROM episodes WHERE requested_by=? AND processed_at >= ?",
+                       (user_id, local_day_start())).fetchone()[0]
 
 
 def inbox_id(con, user_id: int) -> int:

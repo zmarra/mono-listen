@@ -17,8 +17,11 @@ struct AppSettings: Codable, Equatable {
     let server_version: String?
     let user_name: String?
     let is_admin: Bool?
-    let max_shows: Int?
+    let max_shows: Int?      // shows with auto-download on (nil = no limit)
     let shows: Int?
+    let auto_shows: Int?
+    let max_daily: Int?      // episodes processed per day (nil = no limit)
+    let today: Int?
 }
 
 struct NetworkState: Codable { let ok: Bool; let reason: String }
@@ -190,7 +193,9 @@ enum API {
 
     static func check(_ resp: URLResponse, _ data: Data) throws {
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            let msg = String(decoding: data, as: UTF8.self)
+            // FastAPI errors come as {"detail": "..."}; show just the message.
+            let detail = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["detail"] as? String
+            let msg = detail ?? String(decoding: data, as: UTF8.self)
             throw NSError(domain: "MonoListen", code: (resp as? HTTPURLResponse)?.statusCode ?? 0,
                           userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Server error" : msg])
         }

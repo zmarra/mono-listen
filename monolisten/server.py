@@ -25,7 +25,7 @@ from feedgen.feed import FeedGenerator
 
 from . import library, network, sources, users
 from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
-from .db import connect, inbox_id, month_spend, now, set_setting, setting
+from .db import connect, inbox_id, month_spend, now, processed_today, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
 logging.basicConfig(
@@ -504,6 +504,9 @@ def _settings(con, user) -> dict:
         "is_admin": is_admin,
         "max_shows": user["max_shows"],
         "shows": shows,
+        "auto_shows": library.auto_shows(con, user["id"]),
+        "max_daily": user["max_daily"],
+        "today": processed_today(con, user["id"]),
     }
 
 
@@ -559,6 +562,10 @@ async def api_show_settings(token: str, show_id: int, request: Request):
                         (str(body["instructions"])[:4000], show_id))
         if "cut_ads" in body:
             con.execute("UPDATE shows SET cut_ads=? WHERE id=?", (int(bool(body["cut_ads"])), show_id))
+    if body.get("auto_download") and not user["is_admin"]:
+        us = _follows(con, user["id"], show_id)
+        if not us["auto_download"] and not library.can_auto(con, user["id"]):
+            raise HTTPException(400, f"You can auto-download up to {user['max_shows']} shows.")
     for key, conv in (("keep_days", int), ("unplayed_days", int),
                       ("oldest_first", lambda v: int(bool(v))), ("auto_download", lambda v: int(bool(v)))):
         if key in body:
@@ -614,10 +621,6 @@ def _reports_html(con, e) -> str:
 
 @app.get("/{token}/", response_class=HTMLResponse)
 def home(token: str, request: Request):
-    return _home(token, request)
-
-
-def _home(token: str, request: Request, new_key: str = "", new_name: str = ""):
     """The owner's status page: every show anyone follows, the queue, users, reports."""
     owner = admin(token, request)
     con = connect()
@@ -659,92 +662,153 @@ input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
 <form method=post action='{base}/oneoff'>
   <input type=text name=url placeholder="One episode or YouTube video link">
   <button>Add one-off</button></form>
-{_users_html(con, base, e, new_key, new_name)}
+<p><a href='{base}/usage'><b>Usage and people &rarr;</b></a></p>
 {''.join(rows)}
 {_reports_html(con, e)}
 <p><small>Claude spend this month, everyone: ${month_spend(con):.3f}.</small></p>"""
     return HTMLResponse(page)
 
 
-# ---------------------------------------------------------------- users (owner)
-def _users_html(con, base, e, new_key: str, new_name: str) -> str:
+# ---------------------------------------------------------------- users and usage (owner)
+def _lim(v) -> str:
+    return "no limit" if v is None else str(v)
+
+
+def _usage_html(con, base, e, new_key: str, new_name: str) -> str:
     shown = ""
     if new_key:
-        shown = (f"<p style='background:#efe;padding:.6em'>Login key for {e(new_name)}: "
-                 f"<b style='font-size:1.2em'>{e(new_key)}</b><br><small>Shown once. "
-                 f"Send it to them privately.</small></p>")
-    rows = []
+        shown = (f"<p class=key>Login key for {e(new_name)}: <b>{e(new_key)}</b><br>"
+                 f"<small>Shown once. Send it to them privately.</small></p>")
+    rows, total_month, total_all = [], 0.0, 0.0
     for u in users.summary(con):
-        cap = "no limit" if u["max_shows"] is None else str(u["max_shows"])
+        total_month += u["spent_this_month"]
+        total_all += u["spent_total"]
         state = "owner" if u["is_admin"] else ("revoked" if u["revoked"] else "")
-        actions = ""
+        over = (u["monthly_budget"] or 0) and u["spent_this_month"] >= u["monthly_budget"]
+        edit_form = actions = ""
         if not u["is_admin"]:
+            f = f"form{u['id']}"
+            edit_form = (
+                f"<form id={f} method=post action='{base}/users/{u['id']}'></form>"
+                f"$<input form={f} name=budget size=4 value='{u['monthly_budget']:.2f}'>")
             actions = (
-                f"<form method=post action='{base}/users/{u['id']}' class=inl>"
-                f"$<input name=budget size=4 value='{u['monthly_budget']:.2f}'> "
-                f"shows <input name=max_shows size=2 value='{u['max_shows'] if u['max_shows'] is not None else ''}'> "
-                f"<button>Save</button></form> "
+                f"<button form={f}>Save</button> "
                 f"<form method=post action='{base}/users/{u['id']}/newkey' class=inl><button>New key</button></form> "
                 + ("" if u["revoked"] else
-                   f"<form method=post action='{base}/users/{u['id']}/revoke' class=inl>"
-                   f"<button>Revoke</button></form>"))
-        rows.append(f"<tr><td>{e(u['name'])} <small>{state}</small></td>"
-                    f"<td>{u['shows']} / {cap}</td>"
-                    f"<td>${u['spent_this_month']:.3f} of ${u['monthly_budget']:.2f}</td>"
-                    f"<td><small>{e((u['last_seen'] or '')[:10])}</small></td><td>{actions}</td></tr>")
-    return f"""<h2>Users</h2>{shown}
-<table><tr><th>Name</th><th>Shows</th><th>Spend this month</th><th>Last seen</th><th></th></tr>
-{''.join(rows)}</table>
+                   f"<form method=post action='{base}/users/{u['id']}/revoke' class=inl "
+                   f"onsubmit=\"return confirm('Revoke {e(u['name'])}?')\"><button>Revoke</button></form>"))
+            auto_cell = (f"{u['auto_shows']} / <input form={f} name=max_shows size=2 "
+                         f"value='{'' if u['max_shows'] is None else u['max_shows']}'>")
+            daily_cell = (f"{u['today']} / <input form={f} name=max_daily size=2 "
+                          f"value='{'' if u['max_daily'] is None else u['max_daily']}'>")
+        else:
+            edit_form = f"${u['monthly_budget']:.2f}"
+            auto_cell = f"{u['auto_shows']} / {_lim(u['max_shows'])}"
+            daily_cell = f"{u['today']} / {_lim(u['max_daily'])}"
+        rows.append(
+            f"<tr{' class=revoked' if u['revoked'] else ''}>"
+            f"<td><b>{e(u['name'])}</b> <small>{state}</small></td>"
+            f"<td class=n{' style=color:#b60' if over else ''}>${u['spent_this_month']:.3f}</td>"
+            f"<td>{edit_form}</td>"
+            f"<td class=n>${u['spent_total']:.3f}</td>"
+            f"<td class=n>{u['episodes_month']}</td>"
+            f"<td>{daily_cell}</td>"
+            f"<td>{auto_cell}</td>"
+            f"<td class=n>{u['shows']}</td>"
+            f"<td class=n>{u['waiting'] or ''}</td>"
+            f"<td><small>{e((u['last_seen'] or '')[:10])}</small></td>"
+            f"<td>{actions}</td></tr>")
+    return f"""{shown}
+<table>
+<tr><th>Person</th><th>Spent this month</th><th>Monthly budget</th><th>Spent in total</th>
+<th>Episodes this month</th><th>Episodes today / per day</th><th>Auto-download shows / limit</th>
+<th>Shows followed</th><th>Waiting</th><th>Last seen</th><th></th></tr>
+{''.join(rows)}
+<tr><td><b>Everyone</b></td><td class=n><b>${total_month:.3f}</b></td><td></td>
+<td class=n><b>${total_all:.3f}</b></td><td colspan=7></td></tr>
+</table>
+<p><small>Blank limit = no limit. "Waiting" episodes run once the person's day or month resets,
+or after you raise their limit.</small></p>
+<h2>Add a person</h2>
 <form method=post action='{base}/users'>
   <input type=text name=name placeholder="Name" style="width:10em">
-  $<input name=budget size=4 value="{users.FRIEND_BUDGET:.2f}"> shows
-  <input name=max_shows size=2 value="{users.FRIEND_SHOWS}">
-  <button>Add user</button></form>"""
+  $<input name=budget size=4 value="{users.FRIEND_BUDGET:.2f}"> a month,
+  <input name=max_daily size=2 value="{users.FRIEND_DAILY}"> episodes a day,
+  <input name=max_shows size=2 value="{users.FRIEND_SHOWS}"> auto-download shows
+  <button>Add</button></form>"""
+
+
+def _usage_page(token: str, request: Request, new_key: str = "", new_name: str = ""):
+    admin(token, request)
+    base = _base(request, token)
+    body = _usage_html(connect(), base, html.escape, new_key, new_name)
+    return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width">
+<title>Mono-Listen usage</title>
+<style>body{{font:15px -apple-system,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em}}
+table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;padding:.4em;text-align:left;vertical-align:top}}
+th{{font-size:12px;color:#666;font-weight:600}}.n{{text-align:right}}.inl{{display:inline}}
+.revoked{{color:#999}}.key{{background:#efe;padding:.6em}}.key b{{font-size:1.2em}}</style>
+<p><a href='{base}/'>&larr; Status</a></p>
+<h1>Usage</h1>
+{body}""")
+
+
+@app.get("/{token}/usage", response_class=HTMLResponse)
+def usage_page(token: str, request: Request):
+    """Owner: per-person spend and limits, with add / edit / new key / revoke."""
+    return _usage_page(token, request)
+
+
+@app.get("/{token}/api/users")
+def api_users(token: str, request: Request):
+    """Owner: the same numbers as the Usage page, as JSON (no keys)."""
+    admin(token, request)
+    return users.summary(connect())
 
 
 def _opt_int(v: str):
     v = (v or "").strip()
-    return int(v) if v else None
+    return max(0, int(v)) if v else None
 
 
 @app.post("/{token}/users")
 def add_user(token: str, request: Request, name: str = Form(...), budget: float = Form(2.0),
-             max_shows: str = Form("2")):
+             max_shows: str = Form(""), max_daily: str = Form("")):
     admin(token, request)
     if not name.strip():
         raise HTTPException(400, "Name needed")
-    uid, key = users.create(connect(), name, max(0.0, budget), _opt_int(max_shows))
+    uid, key = users.create(connect(), name, max(0.0, budget), _opt_int(max_shows),
+                            _opt_int(max_daily))
     log.info("Added user %s (id %d)", name, uid)
-    return _home(token, request, new_key=key, new_name=name)  # not a redirect: keeps the key out of URLs
+    return _usage_page(token, request, new_key=key, new_name=name)  # not a redirect: keeps the key out of URLs
 
 
 @app.post("/{token}/users/{user_id}")
 def edit_user(token: str, user_id: int, request: Request, budget: float = Form(...),
-              max_shows: str = Form("")):
+              max_shows: str = Form(""), max_daily: str = Form("")):
     admin(token, request)
     con = connect()
-    con.execute("UPDATE users SET monthly_budget=?, max_shows=? WHERE id=? AND is_admin=0",
-                (max(0.0, budget), _opt_int(max_shows), user_id))
+    con.execute("UPDATE users SET monthly_budget=?, max_shows=?, max_daily=? WHERE id=? AND is_admin=0",
+                (max(0.0, budget), _opt_int(max_shows), _opt_int(max_daily), user_id))
     con.commit()
-    return RedirectResponse(f"/{token}/", 303)
+    return RedirectResponse(f"/{token}/usage", 303)
 
 
 @app.post("/{token}/users/{user_id}/revoke")
 def revoke_user(token: str, user_id: int, request: Request):
     admin(token, request)
     users.revoke(connect(), user_id)
-    return RedirectResponse(f"/{token}/", 303)
+    return RedirectResponse(f"/{token}/usage", 303)
 
 
 @app.post("/{token}/users/{user_id}/newkey")
 def newkey_user(token: str, user_id: int, request: Request):
     admin(token, request)
     con = connect()
-    if con.execute("SELECT is_admin FROM users WHERE id=?", (user_id,)).fetchone()["is_admin"]:
+    row = con.execute("SELECT name, is_admin FROM users WHERE id=?", (user_id,)).fetchone()
+    if not row or row["is_admin"]:
         raise HTTPException(400)
-    key = users.new_key_for(con, user_id)
-    name = con.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()["name"]
-    return _home(token, request, new_key=key, new_name=name)
+    return _usage_page(token, request, new_key=users.new_key_for(con, user_id), new_name=row["name"])
 
 
 if __name__ == "__main__":

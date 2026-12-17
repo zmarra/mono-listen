@@ -413,6 +413,7 @@ struct ShowDetail: View {
     let showID: Int
     @State private var more: [Episode] = []     // back catalog loaded with "Show more"
     @State private var loadingMore = false
+    @State private var limitMessage: String?
 
     var body: some View {
         let show = store.shows.first { $0.id == showID }
@@ -423,7 +424,11 @@ struct ShowDetail: View {
                     if show.kind != "inbox" {
                         Toggle("Auto-download new episodes", isOn: Binding(
                             get: { show.auto_download ?? true },
-                            set: { v in Task { try? await API.showSettings(show.id, autoDownload: v); await store.refresh() } }))
+                            set: { v in Task {
+                                do { try await API.showSettings(show.id, autoDownload: v) }
+                                catch { limitMessage = error.localizedDescription }
+                                await store.refresh()
+                            } }))
                     }
                     Picker("Episode order", selection: Binding(
                         get: { show.oldest_first ?? false },
@@ -528,6 +533,10 @@ struct ShowDetail: View {
             }
         }
         .navigationTitle(show?.title ?? "")
+        .alert(limitMessage ?? "", isPresented: Binding(get: { limitMessage != nil },
+                                                        set: { if !$0 { limitMessage = nil } })) {
+            Button("OK", role: .cancel) {}
+        }
         .refreshable { await store.refresh() }
     }
 
@@ -843,7 +852,7 @@ struct SettingsView: View {
                         }
                     }
                     if s.waiting_for_budget > 0 {
-                        Text("\(s.waiting_for_budget) episode(s) waiting for budget.")
+                        Text("\(s.waiting_for_budget) episode(s) waiting for your limit to reset.")
                             .font(.footnote).foregroundStyle(.orange)
                     }
                 } header: {
@@ -871,7 +880,10 @@ struct SettingsView: View {
                 Section("Account") {
                     LabeledContent("Signed in as", value: s.user_name ?? "")
                     if let max = s.max_shows {
-                        LabeledContent("Shows", value: "\(s.shows ?? 0) of \(max)")
+                        LabeledContent("Auto-download shows", value: "\(s.auto_shows ?? 0) of \(max)")
+                    }
+                    if let max = s.max_daily {
+                        LabeledContent("Episodes today", value: "\(s.today ?? 0) of \(max)")
                     }
                     Button("Sign Out", role: .destructive) { confirmSignOut = true }
                 }

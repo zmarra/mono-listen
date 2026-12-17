@@ -7,7 +7,7 @@ server stores only its SHA-256 hash. Failed logins are rate limited per client a
 The owner's key is the original MONOLISTEN_TOKEN, so existing devices keep working.
 
 Command line (on the server):
-    python -m monolisten.users add "Sam" [--budget 2] [--shows 2]
+    python -m monolisten.users add "Sam" [--budget 2] [--shows 2] [--daily 5]
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
 """
@@ -18,11 +18,12 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from .db import connect, get_setting, month_spend, now
+from .db import connect, get_setting, month_spend, now, processed_today
 
 ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i
 FRIEND_BUDGET = 2.0
-FRIEND_SHOWS = 2
+FRIEND_SHOWS = 2   # shows with auto-download on
+FRIEND_DAILY = 5   # episodes processed per day
 
 # Failed logins: at most PER_CLIENT per client address and GLOBAL in all, per WINDOW seconds.
 # Past either limit, unknown keys get 429 without being checked.
@@ -71,13 +72,14 @@ def lookup(con, key: str):
 
 
 def create(con, name: str, budget: float = FRIEND_BUDGET, max_shows: int | None = FRIEND_SHOWS,
-           is_admin: bool = False, key: str | None = None) -> tuple[int, str]:
+           max_daily: int | None = FRIEND_DAILY, is_admin: bool = False,
+           key: str | None = None) -> tuple[int, str]:
     """Add a user. Returns (id, login key); the key is shown once and not stored."""
     key = key or new_key(name)
     uid = con.execute(
-        "INSERT INTO users (name, key_hash, is_admin, monthly_budget, max_shows, created_at) "
-        "VALUES (?,?,?,?,?,?)", (name.strip(), _hash(key), int(is_admin), budget, max_shows,
-                                 now())).lastrowid
+        "INSERT INTO users (name, key_hash, is_admin, monthly_budget, max_shows, max_daily, "
+        "created_at) VALUES (?,?,?,?,?,?,?)",
+        (name.strip(), _hash(key), int(is_admin), budget, max_shows, max_daily, now())).lastrowid
     con.commit()
     from .db import inbox_id
     inbox_id(con, uid)
@@ -108,7 +110,8 @@ def ensure_owner(token: str) -> None:
         budget = float(get_setting(con, "monthly_budget", "2.00"))
     except ValueError:
         budget = 2.0
-    uid, _ = create(con, "Owner", budget=budget, max_shows=None, is_admin=True, key=token)
+    uid, _ = create(con, "Owner", budget=budget, max_shows=None, max_daily=None, is_admin=True,
+                    key=token)
     # create() made a fresh inbox; the old shared one becomes the owner's instead.
     old = con.execute("SELECT id FROM shows WHERE kind='inbox' AND owner_user_id IS NULL").fetchone()
     if old:
@@ -132,14 +135,30 @@ def ensure_owner(token: str) -> None:
 
 
 def summary(con) -> list[dict]:
+    """Each user's limits and usage, for the owner's Usage page and the CLI."""
+    from datetime import datetime, timezone
+    month = datetime.now(timezone.utc).strftime("%Y-%m-01")
     out = []
     for u in con.execute("SELECT * FROM users ORDER BY is_admin DESC, name"):
-        shows = con.execute("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
-                            "WHERE us.user_id=? AND s.kind!='inbox'", (u["id"],)).fetchone()[0]
-        out.append({"id": u["id"], "name": u["name"], "is_admin": bool(u["is_admin"]),
-                    "monthly_budget": u["monthly_budget"], "max_shows": u["max_shows"],
-                    "shows": shows, "spent_this_month": round(month_spend(con, u["id"]), 4),
-                    "last_seen": u["last_seen"], "revoked": u["revoked_at"] is not None})
+        uid = u["id"]
+        q = lambda sql, *a: con.execute(sql, (uid, *a)).fetchone()[0]  # noqa: E731
+        out.append({
+            "id": uid, "name": u["name"], "is_admin": bool(u["is_admin"]),
+            "created_at": u["created_at"], "last_seen": u["last_seen"],
+            "revoked": u["revoked_at"] is not None,
+            "monthly_budget": u["monthly_budget"], "max_shows": u["max_shows"],
+            "max_daily": u["max_daily"],
+            "shows": q("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
+                       "WHERE us.user_id=? AND s.kind!='inbox'"),
+            "auto_shows": q("SELECT COUNT(*) FROM user_shows us JOIN shows s ON s.id=us.show_id "
+                            "WHERE us.user_id=? AND s.kind!='inbox' AND us.auto_download=1"),
+            "today": processed_today(con, uid),
+            "episodes_month": q("SELECT COUNT(*) FROM episodes WHERE requested_by=? "
+                                "AND processed_at >= ?", month),
+            "waiting": q("SELECT COUNT(*) FROM episodes WHERE requested_by=? AND status='budget'"),
+            "spent_this_month": round(month_spend(con, uid), 4),
+            "spent_total": round(q("SELECT COALESCE(SUM(cost), 0) FROM usage WHERE user_id=?"), 4),
+        })
     return out
 
 
@@ -148,12 +167,14 @@ def _cli(argv: list[str]) -> None:
     if argv[:1] == ["add"] and len(argv) >= 2:
         opts = dict(zip(argv[2::2], argv[3::2]))
         uid, key = create(con, argv[1], float(opts.get("--budget", FRIEND_BUDGET)),
-                          int(opts.get("--shows", FRIEND_SHOWS)))
+                          int(opts.get("--shows", FRIEND_SHOWS)),
+                          int(opts.get("--daily", FRIEND_DAILY)))
         print(f"Added {argv[1]} (id {uid}). Login key: {key}")
     elif argv[:1] == ["list"]:
         for u in summary(con):
             state = "revoked" if u["revoked"] else ("owner" if u["is_admin"] else "")
-            print(f"{u['id']:>3}  {u['name']:<16} shows {u['shows']}/{u['max_shows'] or '-'}  "
+            print(f"{u['id']:>3}  {u['name']:<16} auto {u['auto_shows']}/{u['max_shows'] or '-'}  "
+                  f"today {u['today']}/{u['max_daily'] or '-'}  "
                   f"${u['spent_this_month']:.3f} of ${u['monthly_budget']:.2f}  {state}")
     elif argv[:1] == ["revoke"] and len(argv) == 2:
         revoke(con, int(argv[1]))
