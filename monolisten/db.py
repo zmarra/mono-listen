@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS users (
     last_seen TEXT,
     revoked_at TEXT
 );
+CREATE TABLE IF NOT EXISTS user_keys (   -- extra login keys (e.g. the owner's old token plus a new one)
+    key_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS user_shows (   -- who follows which show, with their own settings
     user_id INTEGER NOT NULL REFERENCES users(id),
     show_id INTEGER NOT NULL REFERENCES shows(id),

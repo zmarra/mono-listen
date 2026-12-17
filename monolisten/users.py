@@ -10,6 +10,9 @@ Command line (on the server):
     python -m monolisten.users add "Sam" [--budget 2] [--shows 2] [--daily 5]
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
+    python -m monolisten.users newkey <id>      # replace someone's key
+    python -m monolisten.users addkey <id>      # an extra key; the old ones keep working
+    python -m monolisten.users rename <id> <name>
 """
 import hashlib
 import secrets
@@ -38,7 +41,7 @@ def _hash(key: str) -> str:
 
 
 def new_key(name: str) -> str:
-    clean = "".join(c for c in name.title() if c.isalnum())[:20] or "User"
+    clean = "".join(c for c in name if c.isalnum())[:20] or "User"
     return f"{clean}-{''.join(secrets.choice(ALPHABET) for _ in range(8))}"
 
 
@@ -66,9 +69,10 @@ def record_failure(client: str) -> None:
 
 
 def lookup(con, key: str):
-    """The active user with this key, or None."""
-    return con.execute("SELECT * FROM users WHERE key_hash=? AND revoked_at IS NULL",
-                       (_hash(key),)).fetchone()
+    """The active user with this key (main or extra), or None."""
+    h = _hash(key)
+    return con.execute("SELECT * FROM users WHERE revoked_at IS NULL AND (key_hash=? OR id IN "
+                       "(SELECT user_id FROM user_keys WHERE key_hash=?))", (h, h)).fetchone()
 
 
 def create(con, name: str, budget: float = FRIEND_BUDGET, max_shows: int | None = FRIEND_SHOWS,
@@ -96,6 +100,17 @@ def new_key_for(con, user_id: int) -> str:
     row = con.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
     key = new_key(row["name"])
     con.execute("UPDATE users SET key_hash=?, revoked_at=NULL WHERE id=?", (_hash(key), user_id))
+    con.execute("DELETE FROM user_keys WHERE user_id=?", (user_id,))
+    con.commit()
+    return key
+
+
+def add_key(con, user_id: int) -> str:
+    """Give a user an extra key (their name plus random characters); old keys still work."""
+    row = con.execute("SELECT name FROM users WHERE id=?", (user_id,)).fetchone()
+    key = new_key(row["name"])
+    con.execute("INSERT INTO user_keys (key_hash, user_id, created_at) VALUES (?,?,?)",
+                (_hash(key), user_id, now()))
     con.commit()
     return key
 
@@ -181,6 +196,12 @@ def _cli(argv: list[str]) -> None:
         print("Revoked.")
     elif argv[:1] == ["newkey"] and len(argv) == 2:
         print(f"New login key: {new_key_for(con, int(argv[1]))}")
+    elif argv[:1] == ["addkey"] and len(argv) == 2:
+        print(f"Extra login key: {add_key(con, int(argv[1]))}")
+    elif argv[:1] == ["rename"] and len(argv) == 3:
+        con.execute("UPDATE users SET name=? WHERE id=?", (argv[2].strip(), int(argv[1])))
+        con.commit()
+        print("Renamed.")
     else:
         print(__doc__)
 
