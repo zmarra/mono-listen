@@ -1,4 +1,4 @@
-# Mono-Listen
+# MonoListen
 
 A personal, ad-free podcast and video player. A small home server cuts the ads out of
 podcast, YouTube and Rumble episodes, and an iPhone app downloads and plays the clean
@@ -19,7 +19,7 @@ files. A hobby project for learning the whole app-building process; not on the A
 
 ## Personal use only
 
-Mono-Listen is a personal project. It processes audio only for its owner's own listening
+MonoListen is a personal project. It processes audio only for its owner's own listening
 and does not redistribute, host or share anyone's content. Ads pay for the shows you like:
 if you build something like this, please support creators directly (Patreon, memberships,
 merch). Downloading from YouTube or Rumble may be against their terms of service. Not

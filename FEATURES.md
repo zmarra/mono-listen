@@ -1,4 +1,4 @@
-# Mono-Listen feature wishlist
+# MonoListen feature wishlist
 
 Versioning: 0.x while it's a pre-alpha for me only; 1.0 when friends get it through TestFlight. Bump the minor version (0.2, 0.3, ...) for each batch of features, the patch version for fixes.
 
@@ -6,9 +6,9 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## App
 
-- [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the Mono-Listen server").
+- [ ] **TOP PRIORITY: app says "Can't reach your Mac" even though the server is on the PC.** The app does talk to the PC; the error text is old, and the real problem is that loading the library is too slow (about 2 MB and 30+ seconds now that shows have thousands of back-catalog episodes, worse over a relayed Tailscale connection), so the app gives up. Fix: compress the response, send only recent back-catalog episodes (load older ones on demand), longer timeout, and neutral error text ("Can't reach the MonoListen server").
 - [ ] **HIGH PRIORITY: work fully offline.** With no internet or no route to the server, the app shows "Loading..." and no episodes, even though episodes are downloaded. Fix: save the last library on the phone and show it instantly at launch, play anything downloaded with no connection, queue played/keep/cut actions and send them when the server is back, and show a small "Offline, showing downloaded episodes" note instead of a spinner.
-- [ ] **HIGH PRIORITY: Mac app, for my own use only (no distribution).** A MacBook version of Mono-Listen to browse, listen and manage shows, now that the PC is the server (the Mac becomes just another player, like the iPhone). Same features as the iPhone app, including offline listening.
+- [ ] **HIGH PRIORITY: Mac app, for my own use only (no distribution).** A MacBook version of MonoListen to browse, listen and manage shows, now that the PC is the server (the Mac becomes just another player, like the iPhone). Same features as the iPhone app, including offline listening.
 
 - [ ] Load Now Playing first: at launch, the Now Playing bar and screen (current episode, artwork, position) are one of the last things to appear, after the library and lists. Flip the order: restore what was playing from the phone right away so you can tap play instantly, then fill in the library, Up Next and show pages behind it.
 
@@ -28,9 +28,9 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Smart Up Next order: rank by what you actually listen to, not just release date. Simple version: give each show a score from your recent listening (e.g. share of its last few episodes you finished, recent plays count more), then sort Up Next by show score with newer episodes breaking ties, so a new episode of a show you always finish beats a newer one from a show you skip. Keep a "Newest first" option.
 
-- [ ] Share button for whatever is playing (podcast episode, YouTube video, Rumble video, etc.), plus on episodes and shows in lists. It shares a link to the original source, never to Mono-Listen: the episode's own page (Apple Podcasts, Spotify or the show's website), the YouTube or Rumble video link, or the show's page when there's no episode link. Uses the standard iPhone share sheet, so it works with Messages, email, etc., and anyone can open it without Mono-Listen. Later, for Mono-Listen users, a link that opens the ad-free episode in their app.
+- [ ] Share button for whatever is playing (podcast episode, YouTube video, Rumble video, etc.), plus on episodes and shows in lists. It shares a link to the original source, never to MonoListen: the episode's own page (Apple Podcasts, Spotify or the show's website), the YouTube or Rumble video link, or the show's page when there's no episode link. Uses the standard iPhone share sheet, so it works with Messages, email, etc., and anyone can open it without MonoListen. Later, for MonoListen users, a link that opens the ad-free episode in their app.
 
-- [ ] Tip button next to the Claude spend in Settings, linking to my Venmo (@zmarra, venmo.com/u/zmarra). Label ideas: "Chip in for the AI costs", "Support Mono-Listen", "Buy me a coffee". (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
+- [ ] Tip button next to the Claude spend in Settings, linking to my Venmo (@zmarra, venmo.com/u/zmarra). Label ideas: "Chip in for the AI costs", "Support MonoListen", "Buy me a coffee". (Fine for TestFlight friends; Apple's rules on outside payment links would matter only for an App Store release.)
 
 - [ ] Episode info (i) button on the Now Playing screen too, not just in the episode lists: opens the same details sheet (description, date, length, ads cut).
 
@@ -48,7 +48,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 ## Project
 
-- [ ] Put Mono-Listen on GitHub as a proper project: a private repo (it handles other people's audio and holds a server token, so private is safer), with a README, issues for the roadmap items, and the secrets (.env, ios/Shared/Config.swift) kept out as they already are. The local git history (all work so far) would go up as-is.
+- [ ] Put MonoListen on GitHub as a proper project: a private repo (it handles other people's audio and holds a server token, so private is safer), with a README, issues for the roadmap items, and the secrets (.env, ios/Shared/Config.swift) kept out as they already are. The local git history (all work so far) would go up as-is.
 
 ## Sharing with other people
 

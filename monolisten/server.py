@@ -1,4 +1,4 @@
-"""Mono-Listen server: private ad-free feeds, plus a worker that polls and processes.
+"""MonoListen server: private ad-free feeds, plus a worker that polls and processes.
 
 Run: .venv/bin/python -m monolisten.server   (listens on port 8737)
 
@@ -8,6 +8,7 @@ one-offs, listening state and Claude budget; the processed audio is shared, so a
 is cut once however many people follow its show.
 """
 import html
+import json
 import logging
 import os
 import secrets
@@ -25,6 +26,7 @@ from feedgen.feed import FeedGenerator
 
 from . import library, network, sources, users
 from .common import CLEAN, DATA_DIR, PROJECT_DIR, VERSION
+from . import pcinfo
 from .db import connect, inbox_id, month_spend, now, processed_today, set_setting, setting
 
 PORT = int(os.environ.get("MONOLISTEN_PORT", "8737"))
@@ -132,7 +134,7 @@ async def lifespan(app):
     con.commit()
     t = threading.Thread(target=worker, args=(stop,), daemon=True)
     t.start()
-    log.info("Mono-Listen %s running on port %d", VERSION, PORT)
+    log.info("MonoListen %s running on port %d", VERSION, PORT)
     yield
     stop.set()
 
@@ -202,7 +204,7 @@ def feed(token: str, feed_slug: str, request: Request):
         fe.id(e["guid"])
         fe.title(e["title"])
         mins = (e["removed_seconds"] or 0) / 60
-        fe.description(f"[Mono-Listen removed {mins:.1f} min of ads] {e['description'] or ''}")
+        fe.description(f"[MonoListen removed {mins:.1f} min of ads] {e['description'] or ''}")
         fe.enclosure(f"{base}/media/{e['clean_file']}", str(e["size"]), "audio/mpeg")
         fe.pubDate(_pubdate(e["published"]) if e["published"] else _pubdate(e["processed_at"]))
         fe.podcast.itunes_duration(int(e["duration"] or 0))
@@ -263,7 +265,7 @@ async def add(token: str, request: Request):
         return Response(f"Couldn't add that: {e}", status_code=400, media_type="text/plain")
     msg = ("Saved. The server is on a hotspot, so it'll process this once it's back on Wi-Fi"
            if r.get("saved_for_wifi") else
-           "Already in Mono-Listen" if r.get("already") else "Added to Mono-Listen")
+           "Already in MonoListen" if r.get("already") else "Added to MonoListen")
     return Response(f"{msg}: {r['title']}", media_type="text/plain")
 
 
@@ -652,11 +654,11 @@ def home(token: str, request: Request):
             rows.append(f"<li><b>{ep['status']}</b> {e(ep['title'])}{extra}</li>")
         rows.append("</ul>")
     page = f"""<!doctype html><meta name=viewport content="width=device-width">
-<title>Mono-Listen</title>
+<title>MonoListen</title>
 <style>body{{font:15px -apple-system,sans-serif;max-width:760px;margin:2em auto;padding:0 1em}}
 .feed{{font-size:12px;word-break:break-all;color:#666}}.inl{{display:inline}}
 input[type=text]{{width:70%}}li{{margin:.3em 0}}</style>
-<h1>Mono-Listen</h1>
+<h1>MonoListen</h1>
 {"" if network.status()['ok'] else f"<p style='color:#b60'><b>Paused:</b> {e(network.status()['reason'])}. Nothing downloads until the PC is back on regular Wi-Fi.</p>"}
 <form method=post action='{base}/subscribe'>
   <input type=text name=url placeholder="Podcast RSS, Apple Podcasts or YouTube channel link">
@@ -745,7 +747,7 @@ def _usage_page(token: str, request: Request, new_key: str = "", new_name: str =
     base = _base(request, token)
     body = _usage_html(connect(), base, html.escape, new_key, new_name)
     return HTMLResponse(f"""<!doctype html><meta name=viewport content="width=device-width">
-<title>Mono-Listen usage</title>
+<title>MonoListen usage</title>
 <style>body{{font:15px -apple-system,sans-serif;max-width:1100px;margin:2em auto;padding:0 1em}}
 table{{border-collapse:collapse;width:100%}}td,th{{border-bottom:1px solid #ddd;padding:.4em;text-align:left;vertical-align:top}}
 th{{font-size:12px;color:#666;font-weight:600}}.n{{text-align:right}}.inl{{display:inline}}
@@ -839,19 +841,19 @@ def panel(token: str, request: Request):
     admin(token, request)
     if not request.url.path.endswith("/"):
         return RedirectResponse(f"/{token}/panel/", 307)  # relative API paths need the slash
-    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text(encoding="utf-8"))
 
 
 @app.get("/{token}/panel/", response_class=HTMLResponse)
 def panel_slash(token: str, request: Request):
     admin(token, request)
-    return HTMLResponse((PANEL_DIR / "panel.html").read_text())
+    return HTMLResponse((PANEL_DIR / "panel.html").read_text(encoding="utf-8"))
 
 
 @app.get("/{token}/panel/manifest.json")
 def panel_manifest(token: str, request: Request):
     admin(token, request)
-    return {"name": "Mono-Listen Control", "short_name": "Mono-Listen Control",
+    return {"name": "MonoListen Control", "short_name": "MonoListen Control",
             "start_url": f"/{token}/panel/", "display": "standalone",
             "icons": [{"src": "/icon.png", "sizes": "1024x1024", "type": "image/png"}]}
 
@@ -873,6 +875,73 @@ def icon():
     if not ICON.exists():
         raise HTTPException(404)
     return FileResponse(ICON, media_type="image/png")
+
+
+@app.get("/{token}/api/pc")
+def api_pc(token: str, request: Request):
+    """Owner: the server computer's health (battery, disk, CPU, memory, GPU, uptime)."""
+    admin(token, request)
+    return pcinfo.status()
+
+
+def _pc_file(folder: str, name: str):
+    try:
+        return pcinfo.resolve(folder, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/{token}/api/pc/files/{folder}")
+def api_pc_files(token: str, folder: str, request: Request):
+    """Owner: files in one data folder (clean | raw | transcripts | ads)."""
+    admin(token, request)
+    if folder not in pcinfo.FOLDERS:
+        raise HTTPException(404)
+    eps = connect().execute("SELECT e.id, e.slug, e.title, s.title AS show FROM episodes e "
+                            "JOIN shows s ON s.id = e.show_id WHERE e.slug IS NOT NULL").fetchall()
+    return pcinfo.list_files(folder, [dict(e) for e in eps])
+
+
+@app.get("/{token}/api/pc/file/{folder}/{name}")
+def api_pc_file(token: str, folder: str, name: str, request: Request, download: int = 0):
+    """Owner: a file's contents (audio plays in the browser; text opens for editing)."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, filename=name if download else None,
+                        content_disposition_type="attachment" if download else "inline")
+
+
+@app.post("/{token}/api/pc/file/{folder}/{name}")
+async def api_pc_save(token: str, folder: str, name: str, request: Request):
+    """Owner: replace a text file ({"text": ...}). JSON files must still parse."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file() or p.suffix.lower() not in pcinfo.TEXT_EXT:
+        raise HTTPException(400, "Only existing text files can be edited")
+    text = str((await request.json()).get("text", ""))
+    if p.suffix.lower() == ".json":
+        try:
+            json.loads(text)
+        except ValueError as e:
+            raise HTTPException(400, f"Not valid JSON: {e}")
+    p.with_name(p.name + ".bak").write_bytes(p.read_bytes())
+    p.write_text(text, encoding="utf-8")
+    log.info("Edited %s/%s from the panel", folder, name)
+    return {"ok": True, "bytes": p.stat().st_size}
+
+
+@app.post("/{token}/api/pc/delete/{folder}/{name}")
+def api_pc_delete(token: str, folder: str, name: str, request: Request):
+    """Owner: delete a file from a data folder."""
+    admin(token, request)
+    p = _pc_file(folder, name)
+    if not p.is_file():
+        raise HTTPException(404)
+    p.unlink()
+    log.info("Deleted %s/%s from the panel", folder, name)
+    return {"ok": True}
 
 
 @app.get("/{token}/api/reports")

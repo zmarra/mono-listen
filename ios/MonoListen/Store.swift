@@ -140,7 +140,7 @@ final class Store: ObservableObject {
             offline = true
             // With a saved library the offline note is enough; without one, say why it's empty.
             self.error = shows.isEmpty
-                ? "Can't reach the Mono-Listen server. (\(error.localizedDescription))"
+                ? "Can't reach the MonoListen server. (\(error.localizedDescription))"
                 : nil
             return
         }

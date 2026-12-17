@@ -1,4 +1,4 @@
-# Set up the Mono-Listen server on Windows (run from an admin PowerShell, or over SSH as an admin).
+# Set up the MonoListen server on Windows (run from an admin PowerShell, or over SSH as an admin).
 #  - starts at boot (scheduled task, runs whether or not you're signed in), restarts if it crashes
 #  - opens port 8737 only to Tailscale addresses
 #  - never sleeps on the charger, even with the lid closed
