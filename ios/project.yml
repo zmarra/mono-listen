@@ -7,7 +7,6 @@ settings:
   base:
     DEVELOPMENT_TEAM: ""          # passed in by the scripts from ios/.team (the paid team's id)
     CODE_SIGN_STYLE: Automatic
-    TARGETED_DEVICE_FAMILY: "1"   # iPhone only; App Store Connect rejects iPad builds that lock orientation
     MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
@@ -36,7 +35,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zmarra.monolisten
-        TARGETED_DEVICE_FAMILY: "1"   # iPhone only (xcodegen sets 1,2 per target otherwise)
+        TARGETED_DEVICE_FAMILY: "1"   # per target: XcodeGen's target default ("1,2") beats the project one
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # Lets the iPhone app run on an Apple Silicon Mac ("Designed for iPhone").
         SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES
@@ -72,7 +71,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.zmarra.monolisten.share
-        TARGETED_DEVICE_FAMILY: "1"   # iPhone only (xcodegen sets 1,2 per target otherwise)
+        TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACOS_DESIGNED_FOR_IPHONE_IPAD: YES
     entitlements:
       path: ShareExtension/ShareExtension.entitlements
