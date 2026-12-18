@@ -28,6 +28,11 @@ final class Store: ObservableObject {
 
     struct PendingAction: Codable, Equatable { let id: Int; let action: String }
 
+    /// Your own Up Next order (episode ids, first plays first), kept on this device.
+    /// Empty means newest first. Episodes that arrive later go to the end.
+    @Published private(set) var queueOrder: [Int] =
+        UserDefaults.standard.array(forKey: "upNextOrder") as? [Int] ?? []
+
     private let monitor = NWPathMonitor()
     private var networkUp = true
 
@@ -101,10 +106,59 @@ final class Store: ObservableObject {
     }
 
     /// Ready to listen: processed on the Mac and not yet played (offline: only what's downloaded).
+    /// In your own order once you've arranged it, otherwise newest first.
     var upNext: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true)
-                             && (!offline || local.contains($0.episode.id)) }
+        let ready = allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true)
+                                         && (!offline || local.contains($0.episode.id)) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
+        guard !queueOrder.isEmpty else { return ready }
+        let rank = Dictionary(queueOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let placed = ready.filter { rank[$0.episode.id] != nil }
+            .sorted { rank[$0.episode.id]! < rank[$1.episode.id]! }
+        let arrived = Array(ready.filter { rank[$0.episode.id] == nil }.reversed())  // oldest of the new ones first
+        return placed + arrived
+    }
+
+    // MARK: Up Next order
+
+    /// Drag to reorder in the Up Next list.
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        var ids = upNext.map(\.episode.id)
+        ids.move(fromOffsets: source, toOffset: destination)
+        saveOrder(ids)
+    }
+
+    /// Right after what's playing now (or at the top if nothing in the list is playing).
+    func playNext(_ ep: Episode) {
+        var ids = upNext.map(\.episode.id).filter { $0 != ep.id }
+        let at = Player.shared.current.flatMap { cur in ids.firstIndex(of: cur.id).map { $0 + 1 } } ?? 0
+        ids.insert(ep.id, at: at)
+        saveOrder(ids)
+    }
+
+    func playLast(_ ep: Episode) {
+        saveOrder(upNext.map(\.episode.id).filter { $0 != ep.id } + [ep.id])
+    }
+
+    /// Newest first forgets your own order; oldest first saves it as your order.
+    func sortUpNext(newestFirst: Bool) {
+        if newestFirst {
+            queueOrder = []
+            UserDefaults.standard.removeObject(forKey: "upNextOrder")
+        } else {
+            queueOrder = []  // rank by date first, then save that order
+            saveOrder(Array(upNext.map(\.episode.id).reversed()))
+        }
+    }
+
+    /// Save the visible order. Episodes hidden right now (offline, not downloaded) keep their
+    /// place after it, and ids of episodes that are gone are dropped.
+    private func saveOrder(_ visible: [Int]) {
+        let known = Set(allEpisodes.map(\.episode.id))
+        let shown = Set(visible)
+        let order = visible + queueOrder.filter { !shown.contains($0) && known.contains($0) }
+        queueOrder = order
+        UserDefaults.standard.set(order, forKey: "upNextOrder")
     }
 
     var inProgress: [(show: Show, episode: Episode)] {
@@ -169,7 +223,9 @@ final class Store: ObservableObject {
         for id in local { try? FileManager.default.removeItem(at: Store.file(for: id)) }
         try? FileManager.default.removeItem(at: Store.cacheFile)
         UserDefaults.standard.removeObject(forKey: "pendingActions")
+        UserDefaults.standard.removeObject(forKey: "upNextOrder")
         pending = []
+        queueOrder = []
         shows = []
         settings = nil
         local = []
