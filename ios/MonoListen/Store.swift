@@ -19,6 +19,11 @@ final class Store: ObservableObject {
     @Published var settings: AppSettings?   // why the Mac isn't downloading (hotspot), if it isn't
     /// No route to the server: showing the saved library and playing what's downloaded.
     @Published var offline = false
+    /// On a network episodes may download over (Wi-Fi, not cellular or a hotspot).
+    @Published var wifi = true
+    /// Up Next order on this device: episode ids, first plays first.
+    @Published private(set) var queueOrder: [Int] =
+        UserDefaults.standard.array(forKey: "upNextOrder") as? [Int] ?? []
     /// The server's owner: can change budgets, storage and ad instructions.
     var isOwner: Bool { settings?.is_admin ?? false }
     /// A login key is saved on this device.
@@ -75,6 +80,7 @@ final class Store: ObservableObject {
         settings = lib.settings
         macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
         for p in pending { applyLocally(p) }  // changes the server hasn't heard about yet
+        syncQueue()
     }
 
     /// Notice losing and regaining the network: go offline at once instead of waiting for
@@ -82,10 +88,12 @@ final class Store: ObservableObject {
     private func startMonitor() {
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
+            let wifi = up && !path.isExpensive && !path.isConstrained
             Task { @MainActor in
                 guard let self else { return }
                 let wasDown = !self.networkUp
                 self.networkUp = up
+                self.wifi = wifi
                 if !up {
                     self.offline = true
                 } else if wasDown || self.offline {
@@ -100,15 +108,76 @@ final class Store: ObservableObject {
         shows.flatMap { s in s.episodes.map { (s, $0) } }
     }
 
-    /// Ready to listen: processed on the Mac and not yet played (offline: only what's downloaded).
-    var upNext: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true)
-                             && (!offline || local.contains($0.episode.id)) }
+    /// Cut, wanted on the phone and not yet played, newest first.
+    private var ready: [(show: Show, episode: Episode)] {
+        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
+    }
+
+    /// Ready to listen, in your queue order (offline: only what's downloaded).
+    var upNext: [(show: Show, episode: Episode)] {
+        let rank = Dictionary(queueOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return ready.filter { !offline || local.contains($0.episode.id) }
+            .sorted { (rank[$0.episode.id] ?? -1) < (rank[$1.episode.id] ?? -1) }
     }
 
     var inProgress: [(show: Show, episode: Episode)] {
         allEpisodes.filter { ["new", "processing", "cancelling", "failed", "budget"].contains($0.episode.status) }
+    }
+
+    // MARK: Up Next queue (kept on this device)
+
+    /// New episodes join the queue at the top (default) or the bottom.
+    static var newEpisodesOnTop: Bool { UserDefaults.standard.object(forKey: "newEpisodesOnTop") as? Bool ?? true }
+
+    /// Add newly ready episodes to the queue and drop ones that are played or gone.
+    private func syncQueue() {
+        guard !shows.isEmpty else { return }
+        let items = ready.map(\.episode.id)
+        let ids = Set(items)
+        var order = queueOrder.filter { ids.contains($0) }
+        let known = Set(order)
+        let added = items.filter { !known.contains($0) }   // newest first
+        order = Store.newEpisodesOnTop ? added + order : order + added.reversed()
+        setQueue(order)
+    }
+
+    private func setQueue(_ order: [Int]) {
+        guard order != queueOrder else { return }
+        queueOrder = order
+        UserDefaults.standard.set(order, forKey: "upNextOrder")
+    }
+
+    /// Drag to reorder: offsets are positions in `upNext` as shown.
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        var shown = upNext.map(\.episode.id)
+        shown.move(fromOffsets: source, toOffset: destination)
+        // Put the shown episodes back into the slots they held, so hidden ones keep their place.
+        let shownSet = Set(shown)
+        var next = shown.makeIterator()
+        setQueue(queueOrder.map { shownSet.contains($0) ? (next.next() ?? $0) : $0 })
+    }
+
+    func moveToTop(_ id: Int) {
+        guard queueOrder.contains(id) else { return }
+        setQueue([id] + queueOrder.filter { $0 != id })
+    }
+
+    func moveToBottom(_ id: Int) {
+        guard queueOrder.contains(id) else { return }
+        setQueue(queueOrder.filter { $0 != id } + [id])
+    }
+
+    /// The downloaded episode that follows `id` in the queue, or the first one.
+    func next(after id: Int) -> Episode? {
+        let items = upNext.map(\.episode).filter { local.contains($0.id) }
+        if let i = items.firstIndex(where: { $0.id == id }), i + 1 < items.count { return items[i + 1] }
+        return items.first { $0.id != id }
+    }
+
+    /// Episodes downloading to this phone, or waiting to.
+    var downloading: [(show: Show, episode: Episode)] {
+        allEpisodes.filter { progress[$0.episode.id] != nil }
     }
 
     func show(of episode: Episode) -> Show? {
@@ -169,6 +238,8 @@ final class Store: ObservableObject {
         for id in local { try? FileManager.default.removeItem(at: Store.file(for: id)) }
         try? FileManager.default.removeItem(at: Store.cacheFile)
         UserDefaults.standard.removeObject(forKey: "pendingActions")
+        UserDefaults.standard.removeObject(forKey: "upNextOrder")
+        queueOrder = []
         pending = []
         shows = []
         settings = nil
