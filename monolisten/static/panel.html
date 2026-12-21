@@ -57,6 +57,7 @@ dialog.editor{text-align:left;width:min(900px,92vw)}
 dialog.editor textarea{width:100%;height:60vh;font:12px ui-monospace,Menlo,monospace;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:10px}
 dialog.editor .bar2{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;align-items:center}
 audio{width:100%;margin-top:10px}
+a.setname{color:var(--acc);text-decoration:none}
 a.who{color:inherit;text-decoration:none}a.who:hover{color:var(--acc);text-decoration:underline}
 tr.detail>td{background:var(--bg);padding:14px 18px 18px}
 .act h4{margin:14px 0 6px;font-size:12px;text-transform:uppercase;color:var(--mut);letter-spacing:.04em}
@@ -88,7 +89,8 @@ a.who::before{content:"▸ ";color:var(--mut);font-size:11px}a.who.open::before{
       <tbody id="people"></tbody>
     </table>
     <div class="row" style="border-top:1px solid var(--line)">
-      <input id="newName" placeholder="Name" style="width:150px">
+      <input id="newFull" placeholder="Full name" style="width:170px">
+      <input id="newName" placeholder="Initials" style="width:80px">
       $<input id="newBudget" class="num" value="2.00">/month
       <input id="newDaily" class="num" value="5" placeholder="∞">episodes/day
       <input id="newShows" class="num" value="1" placeholder="∞">auto-download shows
@@ -165,7 +167,7 @@ function row(u){
      ${u.revoked ? `<button data-act="restore" data-id="${u.id}">Restore</button>`
                  : `<button class="danger" data-act="revoke" data-id="${u.id}" data-name="${esc(u.name)}">Revoke</button>`}`;
   return `<tr class="${u.revoked ? "revoked" : ""}" data-id="${u.id}">
-    <td class="nw"><a href="#" class="name who" data-id="${u.id}">${esc(u.name)}</a>${tags}</td>
+    <td class="nw"><a href="#" class="name who" data-id="${u.id}">${esc(u.full_name || u.name)}</a><span class="tag">${u.full_name ? esc(u.name) : ""}</span>${tags}</td>
     <td class="n">${money(u.spent_this_month)}<div class="bar"><i class="${cls}" style="width:${pct}%"></i></div></td>
     <td>$<input class="num" data-f="monthly_budget" value="${u.monthly_budget.toFixed(2)}"></td>
     <td class="n">${money(u.cost_this_month ?? u.spent_this_month)}</td>
@@ -224,9 +226,9 @@ $("people").addEventListener("click", async e => {
 $("addBtn").onclick = async () => {
   const name = $("newName").value.trim(); if (!name) return $("newName").focus();
   try {
-    const r = await api("api/users", {name, monthly_budget: Math.max(0, parseFloat($("newBudget").value) || 0),
+    const r = await api("api/users", {name, full_name: $("newFull").value.trim(), monthly_budget: Math.max(0, parseFloat($("newBudget").value) || 0),
       max_daily: parseLim($("newDaily").value), max_shows: parseLim($("newShows").value)});
-    $("newName").value = ""; showKey(name, r.key); load();
+    $("newName").value = ""; $("newFull").value = ""; showKey(name, r.key); load();
   } catch (err) { toast(err.message) }
 };
 $("keepDays").onchange = () => api("api/settings", {mac_keep_days: +$("keepDays").value}).then(()=>toast("Saved"));
@@ -329,7 +331,7 @@ function activityHtml(d){
     <td class="muted nw">${when(x.played_at)}${x.keep ? " · kept" : ""}</td></tr>`).join("") : '<tr><td class="muted">None</td></tr>';
   const reps = d.reports.length ? d.reports.map(r => `${esc(when(r.at))}: ${esc(r.text)}${r.episode ? ` <span class="muted">(${esc(r.episode)})</span>` : ""}`).join("<br>") : "None";
   return `<div class="act">
-    <div class="sub">Added ${esc((d.user.created_at || "").slice(0,10))} · last seen ${esc(when(d.user.last_seen))}</div>
+    <div class="sub"><a href="#" class="setname" data-id="${d.user.id}" data-full="${esc(d.user.full_name || "")}">${d.user.full_name ? "Edit name" : "Add full name"}</a> · Added ${esc((d.user.created_at || "").slice(0,10))} · last seen ${esc(when(d.user.last_seen))}</div>
     <div class="actgrid"><div><h4>Last 30 days</h4><div class="chart">${chart}</div>
       <div class="sub">${money(sum("usage"))} usage · ${money(sum("cost"))} cost · ${sum("episodes")} episodes · ${p30} played</div>
       <h4>Shows</h4><div>${shows}</div></div>
@@ -347,7 +349,10 @@ async function showActivity(){
   try { det.firstElementChild.innerHTML = activityHtml(await api(`api/users/${openId}/activity`)) }
   catch (err) { det.firstElementChild.textContent = err.message }
 }
-$("people").addEventListener("click", e => {
+$("people").addEventListener("click", async e => {
+  const sn = e.target.closest("a.setname");
+  if (sn) { e.preventDefault(); const v = prompt("Full name", sn.dataset.full); if (v === null) return;
+    try { await api(`api/users/${sn.dataset.id}`, {full_name: v.trim()}); load() } catch (err) { toast(err.message) } return }
   const a = e.target.closest("a.who"); if (!a) return; e.preventDefault();
   openId = String(openId) === a.dataset.id ? null : a.dataset.id; showActivity();
 });

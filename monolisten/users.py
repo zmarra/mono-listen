@@ -9,7 +9,7 @@ server stores only its SHA-256 hash. Failed logins are rate limited per client a
 The owner's key is the original MONOLISTEN_TOKEN, so existing devices keep working.
 
 Command line (on the server):
-    python -m monolisten.users add "Sam" [--budget 2] [--shows 1] [--daily 5]
+    python -m monolisten.users add "Sam" [--budget 2] [--shows 1] [--daily 5] [--full "Sam Smith"]
     python -m monolisten.users list
     python -m monolisten.users revoke <id>
     python -m monolisten.users newkey <id>      # replace someone's key
@@ -92,13 +92,14 @@ def lookup(con, key: str):
 
 def create(con, name: str, budget: float = FRIEND_BUDGET, max_shows: int | None = FRIEND_SHOWS,
            max_daily: int | None = FRIEND_DAILY, is_admin: bool = False,
-           key: str | None = None) -> tuple[int, str]:
+           key: str | None = None, full_name: str = "") -> tuple[int, str]:
     """Add a user. Returns (id, login key); the key is shown once and not stored."""
     key = key or new_key(name)
     uid = con.execute(
         "INSERT INTO users (name, key_hash, is_admin, monthly_budget, max_shows, max_daily, "
-        "created_at) VALUES (?,?,?,?,?,?,?)",
-        (name.strip(), _hash(key), int(is_admin), budget, max_shows, max_daily, now())).lastrowid
+        "created_at, full_name) VALUES (?,?,?,?,?,?,?,?)",
+        (name.strip(), _hash(key), int(is_admin), budget, max_shows, max_daily, now(),
+         full_name.strip())).lastrowid
     con.commit()
     from .db import inbox_id
     inbox_id(con, uid)
@@ -173,7 +174,7 @@ def summary(con) -> list[dict]:
         uid = u["id"]
         q = lambda sql, *a: con.execute(sql, (uid, *a)).fetchone()[0]  # noqa: E731
         out.append({
-            "id": uid, "name": u["name"], "is_admin": bool(u["is_admin"]),
+            "id": uid, "name": u["name"], "full_name": u["full_name"] or "", "is_admin": bool(u["is_admin"]),
             "created_at": u["created_at"], "last_seen": u["last_seen"],
             "revoked": u["revoked_at"] is not None,
             "monthly_budget": u["monthly_budget"], "max_shows": u["max_shows"],
@@ -203,7 +204,7 @@ def _cli(argv: list[str]) -> None:
         opts = dict(zip(argv[2::2], argv[3::2]))
         uid, key = create(con, argv[1], float(opts.get("--budget", FRIEND_BUDGET)),
                           int(opts.get("--shows", FRIEND_SHOWS)),
-                          int(opts.get("--daily", FRIEND_DAILY)))
+                          int(opts.get("--daily", FRIEND_DAILY)), full_name=opts.get("--full", ""))
         print(f"Added {argv[1]} (id {uid}). Login key: {key}")
     elif argv[:1] == ["list"]:
         for u in summary(con):
@@ -220,6 +221,10 @@ def _cli(argv: list[str]) -> None:
         if "--replace-extra" in argv:  # drop earlier extra keys; the main key stays
             con.execute("DELETE FROM user_keys WHERE user_id=?", (int(argv[1]),))
         print(f"Extra login key: {add_key(con, int(argv[1]), '--words' in argv)}")
+    elif argv[:1] == ["fullname"] and len(argv) >= 3:
+        con.execute("UPDATE users SET full_name=? WHERE id=?", (" ".join(argv[2:]).strip(), int(argv[1])))
+        con.commit()
+        print("Full name set.")
     elif argv[:1] == ["rename"] and len(argv) == 3:
         con.execute("UPDATE users SET name=? WHERE id=?", (argv[2].strip(), int(argv[1])))
         con.commit()
