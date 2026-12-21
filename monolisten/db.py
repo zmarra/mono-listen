@@ -151,6 +151,8 @@ def connect() -> sqlite3.Connection:
     for table in ("usage", "reports", "pending_links"):
         if "user_id" not in {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}:
             con.execute(f"ALTER TABLE {table} ADD COLUMN user_id INTEGER")
+    if "full_name" not in {r["name"] for r in con.execute("PRAGMA table_info(users)")}:
+        con.execute("ALTER TABLE users ADD COLUMN full_name TEXT DEFAULT ''")  # e.g. Claudia Porebski
     if "shared" not in {r["name"] for r in con.execute("PRAGMA table_info(usage)")}:
         # 1 = an already-cut episode someone else got: counts on their budget, cost nothing extra
         con.execute("ALTER TABLE usage ADD COLUMN shared INTEGER DEFAULT 0")

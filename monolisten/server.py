@@ -800,7 +800,7 @@ def api_user_activity(token: str, user_id: int, request: Request):
     """Owner: one person's shows, episodes (asked for, shared with them, played) and reports."""
     admin(token, request)
     con = connect()
-    u = con.execute("SELECT id, name, created_at, last_seen FROM users WHERE id=?", (user_id,)).fetchone()
+    u = con.execute("SELECT id, name, full_name, created_at, last_seen FROM users WHERE id=?", (user_id,)).fetchone()
     if not u:
         raise HTTPException(404)
     shows = con.execute(
@@ -855,7 +855,8 @@ async def api_add_user(token: str, request: Request):
     con = connect()
     uid, key = users.create(con, name, max(0.0, float(body.get("monthly_budget", users.FRIEND_BUDGET))),
                             _limit(body.get("max_shows", users.FRIEND_SHOWS)),
-                            _limit(body.get("max_daily", users.FRIEND_DAILY)))
+                            _limit(body.get("max_daily", users.FRIEND_DAILY)),
+                            full_name=str(body.get("full_name", "")))
     log.info("Added user %s (id %d)", name, uid)
     return {"id": uid, "key": key}
 
@@ -876,6 +877,8 @@ async def api_edit_user(token: str, user_id: int, request: Request):
         for k in ("max_shows", "max_daily"):
             if k in body:
                 con.execute(f"UPDATE users SET {k}=? WHERE id=?", (_limit(body[k]), user_id))
+    if "full_name" in body:
+        con.execute("UPDATE users SET full_name=? WHERE id=?", (str(body["full_name"]).strip(), user_id))
     if "name" in body and str(body["name"]).strip():
         con.execute("UPDATE users SET name=? WHERE id=?", (str(body["name"]).strip(), user_id))
     con.commit()
