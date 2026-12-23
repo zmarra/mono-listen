@@ -143,6 +143,11 @@ final class Player: ObservableObject {
         }
     }
 
+    /// Started but not finished: there's a saved place in it and it isn't marked played.
+    func isPartHeard(_ ep: Episode) -> Bool {
+        !ep.played && UserDefaults.standard.double(forKey: "pos-\(ep.id)") > 0
+    }
+
     private func save() {
         guard let ep = current else { return }
         UserDefaults.standard.set(position, forKey: "pos-\(ep.id)")
