@@ -87,6 +87,7 @@ Ideas for much later, not on the active roadmap.
 - [x] Delete after a full listen or 30 days, with a Keep option
 - [x] Pause all downloading and processing when the Mac is on a phone hotspot
 - [x] Phone downloads episodes on Wi-Fi only
+- [ ] Mac app (Designed for iPhone) also waits for Wi-Fi on a phone hotspot, with a backup hotspot check
 - [x] Special instructions for the ad cutter, per show and per added link, plus Re-cut
 - [x] "Cut ads" switch per show and per added link (off = original audio)
 - [x] Bigger Add button; keyboard hides on Add, Return, scrolling or tapping outside

@@ -48,6 +48,10 @@ struct UpNextView: View {
                 Text(err).font(.footnote).foregroundStyle(.red)
             }
             if store.offline { OfflineNote() }
+            if store.meteredNetwork && !store.offline && store.upNext.contains(where: { !store.local.contains($0.episode.id) }) {
+                Label("On a hotspot. Downloads wait for Wi-Fi.", systemImage: "personalhotspot")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
                 Text(store.loading && store.shows.isEmpty
                      ? "Loading..." : "Nothing new. New episodes appear here once the server has cut the ads.")

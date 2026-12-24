@@ -20,7 +20,7 @@ final class Store: ObservableObject {
     /// No route to the server: showing the saved library and playing what's downloaded.
     @Published var offline = false
     /// On a network episodes may download over (Wi-Fi, not cellular or a hotspot).
-    @Published var wifi = true
+    var wifi: Bool { networkUp && !meteredNetwork }
     /// Up Next order on this device: episode ids, first plays first.
     @Published private(set) var queueOrder: [Int] =
         UserDefaults.standard.array(forKey: "upNextOrder") as? [Int] ?? []
@@ -34,7 +34,9 @@ final class Store: ObservableObject {
     struct PendingAction: Codable, Equatable { let id: Int; let action: String }
 
     private let monitor = NWPathMonitor()
-    private var networkUp = true
+    @Published private var networkUp = true
+    /// On a phone hotspot, cellular or a Low Data Mode network: episode downloads wait for Wi-Fi.
+    @Published private(set) var meteredNetwork = false
 
     /// The last library from the server, beside the Episodes folder.
     static let cacheFile: URL = Store.folder.deletingLastPathComponent().appendingPathComponent("library.json")
@@ -88,12 +90,20 @@ final class Store: ObservableObject {
     private func startMonitor() {
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
-            let wifi = up && !path.isExpensive && !path.isConstrained
+            let metered = up && Store.isMetered(path)
             Task { @MainActor in
                 guard let self else { return }
                 let wasDown = !self.networkUp
+                let wasMetered = self.meteredNetwork
                 self.networkUp = up
-                self.wifi = wifi
+                self.meteredNetwork = metered
+                if metered && !wasMetered {
+                    // Stop anything already downloading; it starts again on Wi-Fi.
+                    Downloader.shared.cancelAll()
+                    self.progress = [:]
+                } else if up && wasMetered && !metered {
+                    self.syncDownloads()
+                }
                 if !up {
                     self.offline = true
                 } else if wasDown || self.offline {
@@ -102,6 +112,32 @@ final class Store: ObservableObject {
             }
         }
         monitor.start(queue: DispatchQueue(label: "com.zmarra.monolisten.network"))
+    }
+
+    /// A phone hotspot, cellular, or a network with Low Data Mode on. macOS and iOS mark an
+    /// iPhone/iPad Personal Hotspot as expensive; as a backup, iPhone hotspots hand out
+    /// addresses in 172.20.10.0/28, so an address there on the interface in use counts too.
+    nonisolated static func isMetered(_ path: NWPath) -> Bool {
+        if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) { return true }
+        guard let name = path.availableInterfaces.first(where: { path.usesInterfaceType($0.type) })?.name
+        else { return false }
+        return ipv4Addresses(of: name).contains { $0 & 0xFFFF_FFF0 == 0xAC14_0A00 }  // 172.20.10.0/28
+    }
+
+    /// IPv4 addresses (host byte order) of one network interface, e.g. "en0".
+    nonisolated private static func ipv4Addresses(of interface: String) -> [UInt32] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var found: [UInt32] = []
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let ifa = ptr.pointee
+            guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+                  String(cString: ifa.ifa_name) == interface else { continue }
+            let v4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            found.append(UInt32(bigEndian: v4))
+        }
+        return found
     }
 
     var allEpisodes: [(show: Show, episode: Episode)] {
@@ -317,6 +353,8 @@ final class Store: ObservableObject {
             try? FileManager.default.removeItem(at: Store.file(for: id))
             local.remove(id)
         }
+        // Never download episodes on a hotspot or cellular: they wait for regular Wi-Fi.
+        guard !meteredNetwork else { return }
         let wanted = Dictionary(uniqueKeysWithValues: upNext.map { ($0.episode.id, $0.episode) })
         for (id, ep) in wanted where !local.contains(id) && progress[id] == nil {
             if let url = ep.mediaURL {
@@ -356,7 +394,7 @@ final class Store: ObservableObject {
     }
 
     func downloadFailed(id: Int) {
-        guard !retried.contains(id),
+        guard !meteredNetwork, !retried.contains(id),
               let url = upNext.first(where: { $0.episode.id == id })?.episode.mediaURL else {
             progress[id] = nil
             return
@@ -435,6 +473,10 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
         session.getAllTasks { tasks in
             tasks.filter { $0.taskDescription == String(id) }.forEach { $0.cancel() }
         }
+    }
+
+    func cancelAll() {
+        session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
     }
 
     func start(_ url: URL, id: Int) {
