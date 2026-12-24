@@ -14,6 +14,8 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Open a show's page from Up Next: tap the show name (or a button) on an episode in the Up Next tab to go to that show's page, the same page you reach from the Shows tab.
 
+- [ ] Search on a show's page: a search box at the top of each show's page that filters its episodes by title (and description) as you type, across every section (on this iPhone, cut on the server, not cut yet, and the full back catalog), so you can jump straight to a specific episode without scrolling through hundreds.
+
 - [ ] Audio quality setting: smaller files (lower bitrate) to save phone storage. Maybe later.
 
 - [ ] Volume boost / voice clarity for quiet guests.
