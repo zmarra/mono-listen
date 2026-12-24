@@ -76,6 +76,7 @@ Ideas for much later, not on the active roadmap.
 
 ## Done
 
+- [x] Up Next is a queue you arrange: drag to reorder (or Edit), swipe or long-press for Play Next / Play Last, sort Newest or Oldest First. New episodes join at the end once you've arranged it.
 - [x] Cut ads from subscribed podcasts automatically
 - [x] YouTube videos and channels, with SponsorBlock
 - [x] Rumble videos and channels

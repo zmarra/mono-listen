@@ -50,8 +50,9 @@ struct UpNextView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
-                EpisodeRow(show: item.show, episode: item.episode)
+                EpisodeRow(show: item.show, episode: item.episode, inUpNext: true)
             }
+            .onMove { store.moveUpNext(from: $0, to: $1) }
             if !store.local.isEmpty {
                 Section {
                     LabeledContent("Downloaded on this iPhone",
@@ -68,6 +69,19 @@ struct UpNextView: View {
             }
         }
         .navigationTitle("Up Next")
+        .toolbar {
+            if store.upNext.count > 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("Newest First") { store.sortUpNext(newestFirst: true) }
+                        Button("Oldest First") { store.sortUpNext(newestFirst: false) }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            }
+        }
         .refreshable { await store.refresh() }
     }
 }
@@ -95,6 +109,7 @@ struct EpisodeRow: View {
     @EnvironmentObject var player: Player
     let show: Show
     let episode: Episode
+    var inUpNext = false
     @State private var showDetail = false
 
     var body: some View {
@@ -138,6 +153,26 @@ struct EpisodeRow: View {
         .sheet(isPresented: $showDetail) { EpisodeDetailView(episode: episode, showTitle: show.title) }
         .swipeActions(edge: .trailing) {
             Button("Played") { Task { await store.markPlayed(episode) } }.tint(.green)
+            if inUpNext {
+                Button { store.playNext(episode) } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                .tint(.indigo)
+                Button { store.playLast(episode) } label: {
+                    Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                .tint(.purple)
+            }
+        }
+        .contextMenu {
+            if inUpNext {
+                Button { store.playNext(episode) } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { store.playLast(episode) } label: {
+                    Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+            }
         }
         .swipeActions(edge: .leading) {
             Button(episode.keep ? "Unkeep" : "Keep") { Task { await store.toggleKeep(episode) } }
