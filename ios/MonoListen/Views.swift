@@ -49,7 +49,7 @@ struct UpNextView: View {
             }
             if store.offline { OfflineNote() }
             if store.meteredNetwork && !store.offline && store.upNext.contains(where: { !store.local.contains($0.episode.id) }) {
-                Label("On a hotspot. Downloads wait for Wi-Fi.", systemImage: "personalhotspot")
+                Label("On a hotspot or cellular. Downloads wait for Wi-Fi.", systemImage: "personalhotspot")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
@@ -684,7 +684,9 @@ struct ShowDetail: View {
                 }
                 // 1. Cut and on this iPhone  2. Cut on the Mac, not downloaded  3. Not cut (yet)
                 let ordered = (show.oldest_first ?? false) ? Array(show.episodes.reversed()) : show.episodes
-                let onPhone = ordered.filter { $0.status == "done" && store.local.contains($0.id) }
+                let onPhone = ordered.filter {
+                    store.local.contains($0.id) && ($0.status == "done" || store.isKeptCopy($0))
+                }
                 let onMac = ordered.filter {
                     $0.status == "done" && !store.local.contains($0.id) && ($0.on_mac ?? true)
                 }
@@ -749,7 +751,7 @@ struct ShowDetail: View {
     /// with "Show more" that haven't since been cut.
     func notCut(_ show: Show, _ ordered: [Episode]) -> [Episode] {
         let fromLibrary = ordered.filter {
-            $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true))
+            $0.status == "skipped" || ($0.status == "done" && !($0.on_mac ?? true) && !store.local.contains($0.id))
         }
         let inLibrary = Set(show.episodes.map(\.id))
         return fromLibrary + more.filter { !inLibrary.contains($0.id) }

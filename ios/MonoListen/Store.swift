@@ -91,27 +91,29 @@ final class Store: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
             let metered = up && Store.isMetered(path)
-            Task { @MainActor in
-                guard let self else { return }
-                let wasDown = !self.networkUp
-                let wasMetered = self.meteredNetwork
-                self.networkUp = up
-                self.meteredNetwork = metered
-                if metered && !wasMetered {
-                    // Stop anything already downloading; it starts again on Wi-Fi.
-                    Downloader.shared.cancelAll()
-                    self.progress = [:]
-                } else if up && wasMetered && !metered {
-                    self.syncDownloads()
-                }
-                if !up {
-                    self.offline = true
-                } else if wasDown || self.offline {
-                    await self.refresh()
-                }
-            }
+            Task { @MainActor in await self?.networkChanged(up: up, metered: metered) }
         }
         monitor.start(queue: DispatchQueue(label: "com.zmarra.monolisten.network"))
+    }
+
+    private func networkChanged(up: Bool, metered: Bool) async {
+        let wasDown = !networkUp
+        let wasMetered = meteredNetwork
+        networkUp = up
+        meteredNetwork = metered
+        if metered && !wasMetered {
+            // Stop anything already downloading; it starts again on Wi-Fi.
+            Downloader.shared.cancelAll()
+            fallbacks.keys.forEach(cancelFallback)
+            progress = [:]
+        } else if up && wasMetered && !metered {
+            syncDownloads()
+        }
+        if !up {
+            offline = true
+        } else if wasDown || offline {
+            await refresh()
+        }
     }
 
     /// A phone hotspot, cellular, or a network with Low Data Mode on. macOS and iOS mark an
@@ -144,9 +146,14 @@ final class Store: ObservableObject {
         shows.flatMap { s in s.episodes.map { (s, $0) } }
     }
 
-    /// Cut, wanted on the phone and not yet played, newest first.
+    /// A copy on this phone that stays although the server isn't offering the episode right now:
+    /// it's being cut again for someone else, or its audio has been cleaned up there.
+    func isKeptCopy(_ ep: Episode) -> Bool { local.contains(ep.id) && (ep.phone_keep ?? false) }
+
+    /// Cut, wanted on the phone (or already kept on it) and not yet played, newest first.
     private var ready: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true) }
+        allEpisodes.filter { !$0.episode.played
+            && (($0.episode.status == "done" && ($0.episode.phone_wanted ?? true)) || isKeptCopy($0.episode)) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
     }
 
@@ -230,7 +237,8 @@ final class Store: ObservableObject {
 
     /// Episodes downloading to this phone, or waiting to.
     var downloading: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { progress[$0.episode.id] != nil }
+        let waiting = meteredNetwork ? Set(upNext.map(\.episode.id)).subtracting(local) : []
+        return allEpisodes.filter { progress[$0.episode.id] != nil || waiting.contains($0.episode.id) }
     }
 
     func show(of episode: Episode) -> Show? {
@@ -394,10 +402,20 @@ final class Store: ObservableObject {
         progress[id] = nil
     }
 
-    private var retried: Set<Int> = []
+    func downloadProgress(id: Int, _ p: Double) {
+        guard progress[id] != nil else { return }  // cancelled: a late update must not bring it back
+        progress[id] = p
+    }
 
-    /// Background downloads can fail (or never start, e.g. in the simulator).
-    /// Fall back once to a normal download while the app is open.
+    private var retried: Set<Int> = []
+    private var fallbacks: [Int: Task<Void, Never>] = [:]
+
+    private func cancelFallback(_ id: Int) {
+        guard let task = fallbacks.removeValue(forKey: id) else { return }
+        task.cancel()
+        retried.remove(id)
+    }
+
     /// "New episode ready" notification, only when the app isn't open in front of you.
     private func notifyReady(_ id: Int) {
         guard UIApplication.shared.applicationState != .active,
@@ -410,6 +428,8 @@ final class Store: ObservableObject {
             UNNotificationRequest(identifier: "ready-\(id)", content: content, trigger: nil))
     }
 
+    /// Background downloads can fail (or never start, e.g. in the simulator).
+    /// Fall back once to a normal download while the app is open.
     func downloadFailed(id: Int) {
         guard !meteredNetwork, !retried.contains(id),
               let url = upNext.first(where: { $0.episode.id == id })?.episode.mediaURL else {
@@ -418,15 +438,19 @@ final class Store: ObservableObject {
         }
         retried.insert(id)
         progress[id] = 0
-        Task {
+        fallbacks[id] = Task {
             do {
                 let cfg = URLSessionConfiguration.default
                 cfg.allowsExpensiveNetworkAccess = false
                 cfg.allowsConstrainedNetworkAccess = false
                 let (tmp, resp) = try await URLSession(configuration: cfg).download(from: url)
                 try API.check(resp, Data())
+                guard !Task.isCancelled else { return }
+                fallbacks[id] = nil
                 downloadFinished(id: id, tempFile: tmp)
             } catch {
+                guard !Task.isCancelled else { return }  // moved onto a hotspot, or you cancelled it
+                fallbacks[id] = nil
                 progress[id] = nil
                 self.error = "Download failed: \(error.localizedDescription)"
             }
@@ -452,6 +476,7 @@ final class Store: ObservableObject {
     /// Stop an episode that's being cut on the Mac or downloaded to this phone.
     func cancel(_ ep: Episode) async {
         Downloader.shared.cancel(id: ep.id)
+        cancelFallback(ep.id)
         progress[ep.id] = nil
         try? await API.episode(ep.id, "cancel")
         await refresh()
@@ -518,7 +543,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = Int(downloadTask.taskDescription ?? ""), totalBytesExpectedToWrite > 0 else { return }
         let p = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
-        Task { @MainActor in Store.shared.progress[id] = p }
+        Task { @MainActor in Store.shared.downloadProgress(id: id, p) }
     }
 
     func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {

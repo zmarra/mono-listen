@@ -32,7 +32,8 @@ final class Player: ObservableObject {
         restoreLast()
     }
 
-    func play(_ ep: Episode) {
+    /// `restoring`: putting back the last episode at launch, which leaves the queue as you arranged it.
+    func play(_ ep: Episode, restoring: Bool = false) {
         let file = Store.file(for: ep.id)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         if current?.id == ep.id {
@@ -42,7 +43,7 @@ final class Player: ObservableObject {
         finishCurrentIfPlayed()
         current = ep
         markedPlayed = false
-        Store.shared.moveToTop(ep.id)   // what's playing heads the queue; the rest follow in order
+        if !restoring { Store.shared.moveToTop(ep.id) }   // what's playing heads the queue; the rest follow in order
         UserDefaults.standard.set(ep.id, forKey: "lastEpisode")
         let item = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: item)
@@ -183,7 +184,7 @@ final class Player: ObservableObject {
         Task {
             await Store.shared.refresh()
             if let ep = Store.shared.allEpisodes.map(\.episode).first(where: { $0.id == id }), current == nil {
-                play(ep)
+                play(ep, restoring: true)
                 pause()
             }
         }
