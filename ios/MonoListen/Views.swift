@@ -58,28 +58,24 @@ struct UpNextView: View {
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
-                EpisodeRow(show: item.show, episode: item.episode, showsDescription: false)
-                    .contextMenu {
-                        Button { store.moveToTop(item.episode.id) } label: {
-                            Label("Move to Top", systemImage: "arrow.up.to.line")
-                        }
-                        Button { store.moveToBottom(item.episode.id) } label: {
-                            Label("Move to Bottom", systemImage: "arrow.down.to.line")
-                        }
-                        Button { openShow = item.show } label: {
-                            Label("Go to Show", systemImage: "square.stack")
-                        }
-                        Button { Task { await store.markPlayed(item.episode) } } label: {
-                            Label("Mark as Played", systemImage: "checkmark.circle")
-                        }
-                    }
+                EpisodeRow(show: item.show, episode: item.episode, inUpNext: true) { openShow = item.show }
             }
             .onMove { store.moveQueue(from: $0, to: $1) }
         }
         .navigationTitle("Up Next")
         .navigationDestination(item: $openShow) { show in ShowDetail(showID: show.id) }
         .toolbar {
-            if !store.upNext.isEmpty { EditButton() }
+            if store.upNext.count > 1 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button("Newest First") { store.sortQueue(newestFirst: true) }
+                        Button("Oldest First") { store.sortQueue(newestFirst: false) }
+                    } label: {
+                        Label("Sort", systemImage: "arrow.up.arrow.down")
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { EditButton() }
+            }
         }
         .refreshable { await store.refresh() }
     }
@@ -201,7 +197,9 @@ struct EpisodeRow: View {
     @EnvironmentObject var player: Player
     let show: Show
     let episode: Episode
-    var showsDescription = true
+    /// In the Up Next queue: a shorter row, plus Play Next, Play Last and the long-press menu.
+    var inUpNext = false
+    var goToShow: () -> Void = {}
     @State private var showDetail = false
     @State private var confirmPlayed = false
 
@@ -211,8 +209,8 @@ struct EpisodeRow: View {
                 Artwork(url: episode.imageURL ?? URL(string: show.image), size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(show.title).font(.caption).foregroundStyle(.secondary)
-                    Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(showsDescription ? 3 : 2)
-                    if showsDescription && !episode.description.isEmpty {
+                    Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(inUpNext ? 2 : 3)
+                    if !inUpNext && !episode.description.isEmpty {
                         Text(episode.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     HStack(spacing: 6) {
@@ -247,15 +245,19 @@ struct EpisodeRow: View {
         // Played episodes are deleted, so one long swipe isn't enough, and one you're part way
         // through asks first.
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Played") {
-                if player.isPartHeard(episode) {
-                    confirmPlayed = true
-                } else {
-                    Task { await store.markPlayed(episode) }
+            Button("Played") { markPlayed() }.tint(.green)
+            if inUpNext {
+                Button { store.playNext(episode.id) } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
+                .tint(.indigo)
+                Button { store.moveToBottom(episode.id) } label: {
+                    Label("Play Last", systemImage: "text.line.last.and.arrowtriangle.forward")
+                }
+                .tint(.purple)
             }
-            .tint(.green)
         }
+        .modifier(QueueMenu(shown: inUpNext, episode: episode, goToShow: goToShow, markPlayed: markPlayed))
         .confirmationDialog("You haven't finished this episode. Played episodes are removed from your downloads.",
                             isPresented: $confirmPlayed, titleVisibility: .visible) {
             Button("Mark as Played") { Task { await store.markPlayed(episode) } }
@@ -264,6 +266,14 @@ struct EpisodeRow: View {
             Button(episode.keep ? "Unkeep" : "Keep") { Task { await store.toggleKeep(episode) } }
                 .tint(.orange)
             Button("Re-cut") { Task { await store.recut(episode) } }.tint(.blue)
+        }
+    }
+
+    private func markPlayed() {
+        if player.isPartHeard(episode) {
+            confirmPlayed = true
+        } else {
+            Task { await store.markPlayed(episode) }
         }
     }
 
@@ -279,6 +289,35 @@ struct EpisodeRow: View {
             }
         } else if !store.local.contains(episode.id) && !episode.played {
             Text("Not downloaded yet (downloads on Wi-Fi)").font(.caption2).foregroundStyle(.orange)
+        }
+    }
+}
+
+/// The long-press menu on an Up Next episode.
+struct QueueMenu: ViewModifier {
+    @EnvironmentObject var store: Store
+    let shown: Bool
+    let episode: Episode
+    let goToShow: () -> Void
+    let markPlayed: () -> Void
+
+    func body(content: Content) -> some View {
+        if shown {
+            content.contextMenu {
+                Button { store.playNext(episode.id) } label: {
+                    Label("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button { store.moveToTop(episode.id) } label: {
+                    Label("Move to Top", systemImage: "arrow.up.to.line")
+                }
+                Button { store.moveToBottom(episode.id) } label: {
+                    Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                }
+                Button(action: goToShow) { Label("Go to Show", systemImage: "square.stack") }
+                Button(action: markPlayed) { Label("Mark as Played", systemImage: "checkmark.circle") }
+            }
+        } else {
+            content
         }
     }
 }

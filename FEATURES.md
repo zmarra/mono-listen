@@ -14,7 +14,7 @@ Add ideas anywhere below. Mark finished items with [x].
 
 - [ ] Open a show's page from Up Next: tap the show name (or a button) on an episode in the Up Next tab to go to that show's page, the same page you reach from the Shows tab. (0.3.0: long-press an episode, Go to Show. Not tested on the phone yet.)
 
-- [ ] Up Next as a queue (0.3.0, not tested on the phone yet): drag to reorder (Edit), long-press for Move to Top / Move to Bottom, playing an episode moves it to the top and the queue plays on in order. New episodes go to the top or bottom (Settings > Playback). The order is kept on each device.
+- [ ] Up Next as a queue (0.3.0, not tested on the phone yet): drag to reorder (Edit), swipe or long-press for Play Next / Play Last, long-press for Move to Top / Move to Bottom, sort Newest or Oldest First, playing an episode moves it to the top and the queue plays on in order. New episodes go to the top or bottom (Settings > Playback). The order is kept on each device.
 
 - [ ] Downloads tab (0.3.0, not tested on the phone yet): what's downloading to the phone (with "Waiting for Wi-Fi" instead of a stuck bar), what the server is cutting or waiting on, and storage used. Tabs are now Up Next, Shows, Downloads, Settings; adding an episode link moved to the + menu on Shows.
 

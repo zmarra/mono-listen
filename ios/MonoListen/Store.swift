@@ -199,6 +199,23 @@ final class Store: ObservableObject {
         setQueue([id] + queueOrder.filter { $0 != id })
     }
 
+    /// Right after what's playing now (or at the top if nothing in the queue is playing).
+    func playNext(_ id: Int) {
+        guard queueOrder.contains(id), id != Player.shared.current?.id else { return }
+        var order = queueOrder.filter { $0 != id }
+        let at = Player.shared.current.flatMap { order.firstIndex(of: $0.id) }.map { $0 + 1 } ?? 0
+        order.insert(id, at: at)
+        setQueue(order)
+    }
+
+    /// Put the whole queue in date order. Episodes that arrive later still join at the top
+    /// or bottom, as set in Settings.
+    func sortQueue(newestFirst: Bool) {
+        let newest = ready.map(\.episode.id)
+        setQueue(newestFirst ? newest : newest.reversed())
+    }
+
+    /// Play Last.
     func moveToBottom(_ id: Int) {
         guard queueOrder.contains(id) else { return }
         setQueue(queueOrder.filter { $0 != id } + [id])
