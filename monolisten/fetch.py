@@ -6,6 +6,8 @@ Prints the episode slug used by the other steps.
 """
 import argparse
 import hashlib
+import io
+import logging
 import re
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from . import network
 from .common import RAW, meta_path, slugify, write_json
 from .youtube import fetch_youtube, is_youtube
 
+log = logging.getLogger("monolisten")
 UA = {"User-Agent": "Mozilla/5.0 (podcast client)"}
 
 # Set by the server while processing, so a cancel from the app stops a long download.
@@ -28,6 +31,29 @@ def strip_html(s: str) -> str:
 
 def enclosure_of(entry):
     return next((l for l in entry.get("links", []) if l.get("rel") == "enclosure"), None)
+
+
+def read_feed(url: str):
+    """Download and parse an RSS feed, raising if the download fails.
+
+    feedparser can download feeds itself, but it hides most errors, so a damaged
+    download looks like a feed with no episodes. Podcast hosts sometimes serve a damaged
+    gzip copy for hours; when that happens, ask for the uncompressed one instead.
+    """
+    headers = {"User-Agent": feedparser.USER_AGENT, "Accept": feedparser.http.ACCEPT_HEADER,
+               "Accept-Encoding": "gzip, deflate"}
+    try:
+        r = httpx.get(url, follow_redirects=True, timeout=60, headers=headers)
+    except httpx.DecodingError as e:
+        log.warning("Damaged gzip copy of %s (%s), trying uncompressed", url, e)
+        r = httpx.get(url, follow_redirects=True, timeout=60,
+                      headers={**headers, "Accept-Encoding": "identity"})
+    r.raise_for_status()
+    # Relative links and episode ids are resolved against this address. Keep it the same as
+    # feedparser's own, or known episodes would look new.
+    base = str(r.url.join(r.headers.get("content-location", "")))
+    return feedparser.parse(io.BytesIO(r.content), response_headers={
+        "content-type": r.headers.get("content-type", ""), "content-location": base})
 
 
 def download(url: str, out: Path) -> None:
@@ -78,7 +104,7 @@ def fetch_entry(feed, entry, feed_url: str) -> str:
 def fetch(url: str, index: int = 0, guid: str | None = None) -> str:
     if is_youtube(url):
         return fetch_youtube(url, index)
-    feed = feedparser.parse(url)
+    feed = read_feed(url)
     if not feed.entries:
         raise RuntimeError(f"No episodes found in {url}")
     if guid:

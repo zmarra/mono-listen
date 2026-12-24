@@ -6,11 +6,10 @@ videos, channels and playlists.
 import re
 from dataclasses import dataclass, field
 
-import feedparser
 import httpx
 import yt_dlp
 
-from .fetch import enclosure_of, strip_html
+from .fetch import enclosure_of, read_feed, strip_html
 from .youtube import is_single_video, is_youtube, video_site, ydl_opts
 
 ITUNES = "https://itunes.apple.com/lookup"
@@ -38,7 +37,7 @@ class Show:
 
 
 def podcast_show(feed_url: str) -> Show:
-    f = feedparser.parse(feed_url)
+    f = read_feed(feed_url)
     if not f.entries:
         raise ValueError(f"No episodes found at {feed_url}")
     img = (f.feed.get("image") or {}).get("href", "")
