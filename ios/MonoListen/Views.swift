@@ -15,8 +15,11 @@ struct RootView: View {
                 .tabItem { Label("Up Next", systemImage: "list.bullet") }
             NavigationStack { ShowsView() }
                 .tabItem { Label("Shows", systemImage: "square.stack") }
-            NavigationStack { AddView() }
-                .tabItem { Label("Add", systemImage: "plus.circle") }
+            NavigationStack { DownloadsView() }
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle") }
+                .badge(activeCount)
+            NavigationStack { SettingsView() }
+                .tabItem { Label("Settings", systemImage: "gearshape") }
         }
         .safeAreaInset(edge: .bottom) {
             if player.current != nil {
@@ -26,49 +29,148 @@ struct RootView: View {
         }
         .sheet(isPresented: $showPlayer) { PlayerView() }
     }
+
+    /// Downloads to this phone plus episodes being cut or waiting on the server.
+    var activeCount: Int {
+        store.downloading.count + (store.offline ? 0 : store.inProgress.filter { $0.episode.status != "failed" }.count)
+    }
 }
 
 // MARK: - Up Next
 
 struct UpNextView: View {
     @EnvironmentObject var store: Store
+    @State private var openShow: Show?
 
     var body: some View {
         List {
             if let err = store.error {
                 Text(err).font(.footnote).foregroundStyle(.red)
             }
-            if store.offline {
-                OfflineNote()
-            } else if let why = store.macPaused {
-                Label("The server is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
-                    .font(.footnote).foregroundStyle(.orange)
-            }
+            if store.offline { OfflineNote() }
             if store.upNext.isEmpty && store.error == nil && !store.offline {
                 Text(store.loading && store.shows.isEmpty
                      ? "Loading..." : "Nothing new. New episodes appear here once the server has cut the ads.")
                     .foregroundStyle(.secondary)
             }
             ForEach(store.upNext, id: \.episode.id) { item in
-                EpisodeRow(show: item.show, episode: item.episode)
+                EpisodeRow(show: item.show, episode: item.episode, showsDescription: false)
+                    .contextMenu {
+                        Button { store.moveToTop(item.episode.id) } label: {
+                            Label("Move to Top", systemImage: "arrow.up.to.line")
+                        }
+                        Button { store.moveToBottom(item.episode.id) } label: {
+                            Label("Move to Bottom", systemImage: "arrow.down.to.line")
+                        }
+                        Button { openShow = item.show } label: {
+                            Label("Go to Show", systemImage: "square.stack")
+                        }
+                        Button { Task { await store.markPlayed(item.episode) } } label: {
+                            Label("Mark as Played", systemImage: "checkmark.circle")
+                        }
+                    }
             }
-            if !store.local.isEmpty {
-                Section {
-                    LabeledContent("Downloaded on this iPhone",
-                                   value: "\(store.local.count) episodes, \(bytes(store.localBytes))")
-                        .font(.footnote)
+            .onMove { store.moveQueue(from: $0, to: $1) }
+        }
+        .navigationTitle("Up Next")
+        .navigationDestination(item: $openShow) { show in ShowDetail(showID: show.id) }
+        .toolbar {
+            if !store.upNext.isEmpty { EditButton() }
+        }
+        .refreshable { await store.refresh() }
+    }
+}
+
+// MARK: - Downloads
+
+/// Everything in motion: downloads to this phone and episodes the server is working on.
+struct DownloadsView: View {
+    @EnvironmentObject var store: Store
+
+    var body: some View {
+        List {
+            if store.offline {
+                OfflineNote()
+            } else if let why = store.macPaused {
+                Label("The server is paused: \(why). It resumes on regular Wi-Fi.", systemImage: "wifi.exclamationmark")
+                    .font(.footnote).foregroundStyle(.orange)
+            }
+            Section("Downloading to This iPhone") {
+                if store.downloading.isEmpty {
+                    Text("None").foregroundStyle(.secondary)
+                }
+                ForEach(store.downloading, id: \.episode.id) { item in
+                    DownloadRow(show: item.show, episode: item.episode)
                 }
             }
-            if !store.inProgress.isEmpty && !store.offline {
-                Section("On the server") {
-                    ForEach(store.inProgress, id: \.episode.id) { item in
+            if !store.offline {
+                Section("On the Server") {
+                    let working = serverWork
+                    if working.isEmpty {
+                        Text("None").foregroundStyle(.secondary)
+                    }
+                    ForEach(working, id: \.episode.id) { item in
                         QueueRow(show: item.show, episode: item.episode)
                     }
                 }
             }
+            Section("On This iPhone") {
+                LabeledContent("Episodes", value: "\(store.local.count)")
+                LabeledContent("Storage", value: bytes(store.localBytes))
+            }
         }
-        .navigationTitle("Up Next")
+        .navigationTitle("Downloads")
         .refreshable { await store.refresh() }
+    }
+
+    /// Cutting now first, then waiting, then failed.
+    var serverWork: [(show: Show, episode: Episode)] {
+        let rank = ["processing": 0, "cancelling": 1, "new": 2, "budget": 3, "failed": 4]
+        return store.inProgress.enumerated()
+            .sorted { (rank[$0.element.episode.status] ?? 9, $0.offset) < (rank[$1.element.episode.status] ?? 9, $1.offset) }
+            .map(\.element)
+    }
+}
+
+struct DownloadRow: View {
+    @EnvironmentObject var store: Store
+    let show: Show
+    let episode: Episode
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Artwork(url: episode.imageURL ?? URL(string: show.image), size: 44)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(show.title).font(.caption).foregroundStyle(.secondary)
+                Text(episode.title).font(.subheadline).lineLimit(2)
+                DownloadStatus(progress: store.progress[episode.id] ?? 0)
+            }
+            Spacer()
+            Button { Task { await store.cancel(episode) } } label: {
+                Image(systemName: "xmark.circle.fill").font(.title3).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Cancel download")
+        }
+    }
+}
+
+/// Progress of one download, or why it isn't moving.
+struct DownloadStatus: View {
+    @EnvironmentObject var store: Store
+    let progress: Double
+
+    var body: some View {
+        if !store.wifi {
+            Label("Waiting for Wi-Fi", systemImage: "wifi.slash").font(.caption).foregroundStyle(.orange)
+        } else if progress > 0 {
+            HStack(spacing: 8) {
+                ProgressView(value: progress).frame(maxWidth: 140)
+                Text("\(Int(progress * 100))%").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        } else {
+            Label("Starting", systemImage: "arrow.down.circle").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -95,6 +197,7 @@ struct EpisodeRow: View {
     @EnvironmentObject var player: Player
     let show: Show
     let episode: Episode
+    var showsDescription = true
     @State private var showDetail = false
 
     var body: some View {
@@ -103,8 +206,8 @@ struct EpisodeRow: View {
                 Artwork(url: episode.imageURL ?? URL(string: show.image), size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(show.title).font(.caption).foregroundStyle(.secondary)
-                    Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(3)
-                    if !episode.description.isEmpty {
+                    Text(episode.title).font(.subheadline.weight(.semibold)).lineLimit(showsDescription ? 3 : 2)
+                    if showsDescription && !episode.description.isEmpty {
                         Text(episode.description).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     HStack(spacing: 6) {
@@ -149,7 +252,7 @@ struct EpisodeRow: View {
     @ViewBuilder var downloadState: some View {
         if let p = store.progress[episode.id] {
             HStack {
-                ProgressView(value: p).frame(maxWidth: 160)
+                DownloadStatus(progress: p)
                 Button { Task { await store.cancel(episode) } } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
@@ -412,6 +515,7 @@ struct QueueRow: View {
 struct ShowsView: View {
     @EnvironmentObject var store: Store
     @State private var subscribing = false
+    @State private var adding = false
 
     var body: some View {
         List {
@@ -436,14 +540,18 @@ struct ShowsView: View {
         .navigationTitle("Shows")
         .navigationDestination(for: Show.self) { show in ShowDetail(showID: show.id) }
         .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                NavigationLink { SettingsView() } label: { Image(systemName: "gearshape") }
-            }
             ToolbarItem(placement: .topBarTrailing) {
-                Button { subscribing = true } label: { Image(systemName: "plus") }
+                Menu {
+                    Button { subscribing = true } label: { Label("Subscribe to a Show", systemImage: "square.stack") }
+                    Button { adding = true } label: { Label("Add an Episode Link", systemImage: "link") }
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .accessibilityLabel("Add")
             }
         }
         .sheet(isPresented: $subscribing) { SubscribeView() }
+        .sheet(isPresented: $adding) { NavigationStack { AddView() } }
         .refreshable { await store.refresh() }
     }
 }
@@ -669,6 +777,7 @@ struct SubscribeView: View {
 
 struct AddView: View {
     @EnvironmentObject var store: Store
+    @Environment(\.dismiss) var dismiss
     @State private var link = ""
     @State private var cut = true
     @State private var instructions = ""
@@ -733,12 +842,14 @@ struct AddView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") { editing = false; editingInstructions = false }
             }
         }
-        .navigationTitle("Add")
+        .navigationTitle("Add an Episode")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     func add() {
@@ -871,6 +982,7 @@ struct SettingsView: View {
     @State private var confirmSignOut = false
     @AppStorage("skipForward") private var skipFwd: Double = 30
     @AppStorage("skipBack") private var skipBack: Double = 15
+    @AppStorage("newEpisodesOnTop") private var newOnTop = true
     @EnvironmentObject var player: Player
 
     var body: some View {
@@ -937,6 +1049,10 @@ struct SettingsView: View {
                 }
                 Picker("Skip back", selection: $skipBack) {
                     ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) seconds").tag(Double($0)) }
+                }
+                Picker("New episodes in Up Next", selection: $newOnTop) {
+                    Text("Add to top").tag(true)
+                    Text("Add to bottom").tag(false)
                 }
             } header: {
                 Text("Playback")

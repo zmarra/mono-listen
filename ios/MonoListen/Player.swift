@@ -42,6 +42,7 @@ final class Player: ObservableObject {
         finishCurrentIfPlayed()
         current = ep
         markedPlayed = false
+        Store.shared.moveToTop(ep.id)   // what's playing heads the queue; the rest follow in order
         UserDefaults.standard.set(ep.id, forKey: "lastEpisode")
         let item = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: item)
@@ -150,9 +151,8 @@ final class Player: ObservableObject {
         guard let ep = current else { return }
         markedPlayed = true
         Task { await Store.shared.markPlayed(ep) }
-        // Roll on to the next ready episode, if one is downloaded.
-        if let next = Store.shared.upNext.map(\.episode)
-            .first(where: { $0.id != ep.id && Store.shared.local.contains($0.id) }) {
+        // Roll on to the next downloaded episode in the Up Next queue.
+        if let next = Store.shared.next(after: ep.id) {
             play(next)
         } else {
             finishCurrentIfPlayed()
