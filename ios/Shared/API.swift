@@ -58,6 +58,7 @@ struct Episode: Codable, Identifiable, Hashable {
     var played: Bool
     let processed_at: String?
     let phone_wanted: Bool?
+    let phone_keep: Bool?   // a copy already on this phone should stay (nil: older server)
     let on_mac: Bool?
 
     var imageURL: URL? { URL(string: image) }

@@ -96,6 +96,7 @@ struct EpisodeRow: View {
     let show: Show
     let episode: Episode
     @State private var showDetail = false
+    @State private var confirmPlayed = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -136,8 +137,21 @@ struct EpisodeRow: View {
             }
         }
         .sheet(isPresented: $showDetail) { EpisodeDetailView(episode: episode, showTitle: show.title) }
-        .swipeActions(edge: .trailing) {
-            Button("Played") { Task { await store.markPlayed(episode) } }.tint(.green)
+        // Played episodes are deleted, so one long swipe isn't enough, and one you're part way
+        // through asks first.
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Played") {
+                if player.isPartHeard(episode) {
+                    confirmPlayed = true
+                } else {
+                    Task { await store.markPlayed(episode) }
+                }
+            }
+            .tint(.green)
+        }
+        .confirmationDialog("You haven't finished this episode. Played episodes are removed from your downloads.",
+                            isPresented: $confirmPlayed, titleVisibility: .visible) {
+            Button("Mark as Played") { Task { await store.markPlayed(episode) } }
         }
         .swipeActions(edge: .leading) {
             Button(episode.keep ? "Unkeep" : "Keep") { Task { await store.toggleKeep(episode) } }

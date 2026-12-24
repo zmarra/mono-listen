@@ -270,6 +270,11 @@ class Cancelled(Exception):
     pass
 
 
+def _stopped_status(ep) -> str:
+    """Where a cancelled episode goes: a cancelled re-cut is still the finished episode it was."""
+    return "done" if on_mac(ep) else "skipped"
+
+
 def cancel(con, ep, user_id: int, is_admin: bool = False) -> None:
     """Stop an episode on its way to this user's phone. Processing stops only if this user
     asked for it (or it's the owner), since someone else may be waiting for it."""
@@ -278,7 +283,8 @@ def cancel(con, ep, user_id: int, is_admin: bool = False) -> None:
         con.commit()
         return
     if ep["status"] in ("new", "budget", "failed"):
-        con.execute("UPDATE episodes SET status='skipped', error=NULL WHERE id=?", (ep["id"],))
+        con.execute("UPDATE episodes SET status=?, error=NULL WHERE id=?",
+                    (_stopped_status(ep), ep["id"]))
     elif ep["status"] == "processing":
         con.execute("UPDATE episodes SET status='cancelling' WHERE id=?", (ep["id"],))
     con.commit()
@@ -350,7 +356,8 @@ def process_next() -> bool:
         log.info("Done: %s (%.1f min of ads removed)", ep["title"], removed / 60)
     except Cancelled:
         log.info("Cancelled: %s", ep["title"])
-        con.execute("UPDATE episodes SET status='skipped', error=NULL WHERE id=?", (ep["id"],))
+        con.execute("UPDATE episodes SET status=?, error=NULL WHERE id=?",
+                    (_stopped_status(ep), ep["id"]))
         for p in RAW.glob("*.part"):
             p.unlink(missing_ok=True)
     except network.MeteredNetwork as e:
@@ -384,7 +391,16 @@ def _days_ago(n: int) -> str:
 
 
 def phone_wanted(ep, us, ue) -> bool:
-    """Should this episode be on this user's phone right now?
+    """Should this user's phone have this episode, downloading it if it doesn't?"""
+    return ep["status"] == "done" and on_mac(ep) and phone_keeps(ep, us, ue)
+
+
+def phone_keeps(ep, us, ue) -> bool:
+    """Should a copy already on this user's phone stay there?
+
+    Only the listener's own state and settings decide. What happens on the server doesn't:
+    a copy someone is part way through stays while the episode is re-cut for someone else,
+    or once the server has deleted its audio.
 
     us: the user's settings for the show (user_shows row, or None if they don't follow it).
     ue: the user's own state for the episode (user_episodes row, or None).
@@ -393,10 +409,10 @@ def phone_wanted(ep, us, ue) -> bool:
     An episode marked Keep always stays. An episode reaches a phone when the user asked
     for it, or arrived after they followed the show with auto-download on.
     """
-    if ep["status"] != "done" or not on_mac(ep):
-        return False
     if ue is not None and ue["hidden"]:
         return False
+    if ep["status"] != "done" and _user_asked(ep, ue):
+        return False  # they asked for a new cut: drop the old one so the new one downloads
     if ue is not None and ue["keep"]:
         return True
     if us is None and (ue is None or not ue["available_at"]):
@@ -412,6 +428,25 @@ def phone_wanted(ep, us, ue) -> bool:
         return False
     ud = us["unplayed_days"] if us is not None and us["unplayed_days"] is not None else 30
     return ud < 0 or since > _days_ago(ud)
+
+
+def _user_asked(ep, ue) -> bool:
+    return ue is not None and ep["requested_by"] == ue["user_id"]
+
+
+def keep_downloaded(con, user_id: int, show_id: int) -> None:
+    """Auto-download is being turned off for a show: that's about new episodes, so the ones
+    that already arrived automatically stay on the phone under the usual rules."""
+    us = con.execute("SELECT * FROM user_shows WHERE user_id=? AND show_id=?",
+                     (user_id, show_id)).fetchone()
+    if us is None or not us["auto_download"]:
+        return
+    for ep in con.execute("SELECT * FROM episodes WHERE show_id=? AND processed_at IS NOT NULL",
+                          (show_id,)).fetchall():
+        ue = con.execute("SELECT * FROM user_episodes WHERE user_id=? AND episode_id=?",
+                         (user_id, ep["id"])).fetchone()
+        if (ue is None or not ue["available_at"]) and phone_keeps(ep, us, ue):
+            _user_episode(con, user_id, ep["id"], available_at=ep["processed_at"])
 
 
 def make_available(con, ep, user_id: int) -> str:

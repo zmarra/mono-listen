@@ -236,12 +236,12 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Download everything new, and delete files once the Mac has removed the episode
-    /// (which follows each show's "Keep downloads" setting).
+    /// Download everything new, and delete files the server says this phone is done with:
+    /// played, expired or removed by you, following each show's "Keep downloads" settings.
     func syncDownloads() {
-        // Keep what the Mac says belongs on the phone (each show's Keep downloads settings).
-        let keepSet = Set(allEpisodes.filter { $0.episode.phone_wanted ?? ($0.episode.status == "done") }
-            .map(\.episode.id))
+        let keepSet = Set(allEpisodes.map(\.episode)
+            .filter { $0.phone_keep ?? $0.phone_wanted ?? ($0.status == "done") }
+            .map(\.id))
         for id in local where !keepSet.contains(id) && Player.shared.current?.id != id {
             try? FileManager.default.removeItem(at: Store.file(for: id))
             local.remove(id)
