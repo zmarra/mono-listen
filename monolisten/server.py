@@ -415,8 +415,12 @@ def api_library(token: str, request: Request, catalog: int = CATALOG_PAGE):
             st = states.get(e["id"])
             if st is not None and st["hidden"]:
                 continue
+            keeps = library.phone_keeps(e, us, st)
             eps.append({
-                "phone_wanted": library.phone_wanted(e, us, st), "on_mac": library.on_mac(e),
+                # While it's being re-cut, wanted means "keep the copy you have": app builds
+                # up to 0.2.0 delete anything not wanted, and only download finished episodes.
+                "phone_wanted": keeps if e["status"] != "done" else library.phone_wanted(e, us, st),
+                "phone_keep": keeps, "on_mac": library.on_mac(e),
                 "id": e["id"], "title": e["title"], "description": _clean(e["description"]),
                 "published": e["published"], "status": e["status"], "error": e["error"],
                 "image": e["image"] or s["image"] or "",
@@ -587,6 +591,8 @@ async def api_show_settings(token: str, show_id: int, request: Request):
         us = _follows(con, user["id"], show_id)
         if not us["auto_download"] and not library.can_auto(con, user["id"]):
             raise HTTPException(400, f"You can auto-download up to {user['max_shows']} shows.")
+    if "auto_download" in body and not body["auto_download"]:
+        library.keep_downloaded(con, user["id"], show_id)
     for key, conv in (("keep_days", int), ("unplayed_days", int),
                       ("oldest_first", lambda v: int(bool(v))), ("auto_download", lambda v: int(bool(v)))):
         if key in body:
