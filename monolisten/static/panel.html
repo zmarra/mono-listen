@@ -21,6 +21,9 @@ h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)
 table{width:100%;border-collapse:collapse}
 th,td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
 th{font-size:12px;color:var(--mut);font-weight:600}
+th button.sort{font:inherit;color:inherit;background:none;border:none;border-radius:3px;padding:0;text-align:left}
+th button.sort:hover,th button.sort.on{color:var(--acc)}
+th button.sort.on::after{content:"\a0▾"}th button.sort.on.asc::after{content:"\a0▴"}
 tr:last-child td{border-bottom:none}
 td.n{text-align:right;font-variant-numeric:tabular-nums}
 td.nw{white-space:nowrap}
@@ -81,10 +84,11 @@ a.who::before{content:"▸ ";color:var(--mut);font-size:11px}a.who.open::before{
   <h2>People</h2>
   <div class="card" style="overflow-x:auto">
     <table>
-      <thead><tr>
-        <th>Person</th><th class="n">Usage<br>this month</th><th>Monthly budget</th><th class="n">Cost<br>this month</th><th class="n">Total<br>usage / cost</th>
-        <th class="n">Episodes<br>this month</th><th>Episodes today<br>/ per day</th><th>Auto-download<br>shows / limit</th>
-        <th class="n">Shows</th><th class="n">Waiting</th><th>Last seen</th><th></th>
+      <thead id="peopleHead"><tr>
+        <th><button class="sort" data-sort="name">Person</button></th><th class="n"><button class="sort" data-sort="usage">Usage<br>this month</button></th><th><button class="sort" data-sort="budget">Monthly budget</button></th><th class="n"><button class="sort" data-sort="cost">Cost<br>this month</button></th>
+        <th class="n">Total<br><button class="sort" data-sort="usageTotal">usage</button> / <button class="sort" data-sort="costTotal">cost</button></th>
+        <th class="n"><button class="sort" data-sort="episodes">Episodes<br>this month</button></th><th><button class="sort" data-sort="today">Episodes today</button><br>/ <button class="sort" data-sort="maxDaily">per day</button></th><th><button class="sort" data-sort="autoShows">Auto-download<br>shows</button> / <button class="sort" data-sort="maxShows">limit</button></th>
+        <th class="n"><button class="sort" data-sort="shows">Shows</button></th><th class="n"><button class="sort" data-sort="waiting">Waiting</button></th><th><button class="sort" data-sort="seen">Last seen</button></th><th></th>
       </tr></thead>
       <tbody id="people"></tbody>
     </table>
@@ -181,11 +185,45 @@ function row(u){
     <td style="white-space:nowrap">${u.is_admin ? `<button data-act="save" data-id="${u.id}" disabled>Save</button>` : actions}</td></tr>`;
 }
 
+// Sorting moves the rows already on the page, so values being typed stay put.
+const noLimit = v => v ?? Infinity;
+const SORTS = {
+  name: u => (u.full_name || u.name).toLowerCase(), usage: u => u.spent_this_month, budget: u => u.monthly_budget,
+  cost: u => u.cost_this_month ?? u.spent_this_month, usageTotal: u => u.spent_total, costTotal: u => u.cost_total ?? u.spent_total,
+  episodes: u => u.episodes_month, today: u => u.today, maxDaily: u => noLimit(u.max_daily),
+  autoShows: u => u.auto_shows, maxShows: u => noLimit(u.max_shows), shows: u => u.shows,
+  waiting: u => u.waiting || 0, seen: u => u.last_seen || ""};
+let peopleData = [], sort = null;
+try { sort = JSON.parse(localStorage.getItem("peopleSort")) } catch {}
+if (!sort || !Object.hasOwn(SORTS, sort.key)) sort = null;
+function sortPeople(){
+  document.querySelectorAll("#peopleHead .sort").forEach(b => {
+    const on = !!sort && b.dataset.sort === sort.key;
+    b.classList.toggle("on", on); b.classList.toggle("asc", on && sort.asc); b.setAttribute("aria-pressed", on);
+  });
+  if (!sort) return;
+  const val = SORTS[sort.key], dir = sort.asc ? 1 : -1;
+  const cmp = (a, b) => typeof a === "string" ? a.localeCompare(b) : a === b ? 0 : a < b ? -1 : 1;
+  // Revoked people stay at the bottom; ties go by name.
+  const order = [...peopleData].sort((a, b) => (!!a.revoked - !!b.revoked) || dir * cmp(val(a), val(b)) || cmp(SORTS.name(a), SORTS.name(b)));
+  for (const u of order) {
+    const tr = document.querySelector(`#people tr[data-id="${u.id}"]`); if (!tr) continue;
+    const det = tr.nextElementSibling;
+    $("people").append(tr); if (det && det.classList.contains("detail")) $("people").append(det);
+  }
+}
+$("peopleHead").addEventListener("click", e => {
+  const b = e.target.closest(".sort"); if (!b) return;
+  const key = b.dataset.sort;
+  sort = {key, asc: sort && sort.key === key ? !sort.asc : key === "name"};
+  localStorage.setItem("peopleSort", JSON.stringify(sort)); sortPeople();
+});
+
 async function load(){
   if (editing) return;
   try {
     const [people, lib] = await Promise.all([api("api/users"), api("api/library?catalog=0")]);
-    $("people").innerHTML = people.map(row).join(""); showActivity();
+    $("people").innerHTML = people.map(row).join(""); peopleData = people; sortPeople(); showActivity();
     const sp = await api("api/spend");
     $("sMonth").textContent = money(sp.month); $("sTotal").textContent = money(sp.total);
     $("sPeople").textContent = people.filter(u=>!u.revoked).length;
