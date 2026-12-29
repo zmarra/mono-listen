@@ -26,13 +26,14 @@ final class Player: ObservableObject {
         setupRemoteCommands()
         timeObserver = player.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main
-        ) { [weak self] t in
-            MainActor.assumeIsolated { self?.tick(t.seconds) }
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
         }
         restoreLast()
     }
 
-    func play(_ ep: Episode) {
+    /// `restoring`: putting back the last episode at launch, which leaves the queue as you arranged it.
+    func play(_ ep: Episode, restoring: Bool = false) {
         let file = Store.file(for: ep.id)
         guard FileManager.default.fileExists(atPath: file.path) else { return }
         if current?.id == ep.id {
@@ -42,6 +43,7 @@ final class Player: ObservableObject {
         finishCurrentIfPlayed()
         current = ep
         markedPlayed = false
+        if !restoring { Store.shared.moveToTop(ep.id) }   // what's playing heads the queue; the rest follow in order
         UserDefaults.standard.set(ep.id, forKey: "lastEpisode")
         let item = AVPlayerItem(url: file)
         player.replaceCurrentItem(with: item)
@@ -129,7 +131,10 @@ final class Player: ObservableObject {
         updateNowPlaying()
     }
 
-    private func tick(_ t: Double) {
+    private func tick() {
+        // Ask the player for the time: one queued before switching episodes still carries the
+        // last episode's position, which could mark the new one played as soon as it starts.
+        let t = player.currentTime().seconds
         guard current != nil, t.isFinite else { return }
         position = t
         if let d = player.currentItem?.duration.seconds, d.isFinite, d > 0 { duration = d }
@@ -138,6 +143,11 @@ final class Player: ObservableObject {
             markedPlayed = true
             Task { await Store.shared.send(ep.id, "played") }
         }
+    }
+
+    /// Started but not finished: there's a saved place in it and it isn't marked played.
+    func isPartHeard(_ ep: Episode) -> Bool {
+        !ep.played && UserDefaults.standard.double(forKey: "pos-\(ep.id)") > 0
     }
 
     private func save() {
@@ -150,9 +160,8 @@ final class Player: ObservableObject {
         guard let ep = current else { return }
         markedPlayed = true
         Task { await Store.shared.markPlayed(ep) }
-        // Roll on to the next ready episode, if one is downloaded.
-        if let next = Store.shared.upNext.map(\.episode)
-            .first(where: { $0.id != ep.id && Store.shared.local.contains($0.id) }) {
+        // Roll on to the next downloaded episode in the Up Next queue.
+        if let next = Store.shared.next(after: ep.id) {
             play(next)
         } else {
             finishCurrentIfPlayed()
@@ -175,7 +184,7 @@ final class Player: ObservableObject {
         Task {
             await Store.shared.refresh()
             if let ep = Store.shared.allEpisodes.map(\.episode).first(where: { $0.id == id }), current == nil {
-                play(ep)
+                play(ep, restoring: true)
                 pause()
             }
         }

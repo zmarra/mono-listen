@@ -19,6 +19,11 @@ final class Store: ObservableObject {
     @Published var settings: AppSettings?   // why the Mac isn't downloading (hotspot), if it isn't
     /// No route to the server: showing the saved library and playing what's downloaded.
     @Published var offline = false
+    /// On a network episodes may download over (Wi-Fi, not cellular or a hotspot).
+    var wifi: Bool { networkUp && !meteredNetwork }
+    /// Up Next order on this device: episode ids, first plays first.
+    @Published private(set) var queueOrder: [Int] =
+        UserDefaults.standard.array(forKey: "upNextOrder") as? [Int] ?? []
     /// The server's owner: can change budgets, storage and ad instructions.
     var isOwner: Bool { settings?.is_admin ?? false }
     /// A login key is saved on this device.
@@ -29,7 +34,9 @@ final class Store: ObservableObject {
     struct PendingAction: Codable, Equatable { let id: Int; let action: String }
 
     private let monitor = NWPathMonitor()
-    private var networkUp = true
+    @Published private var networkUp = true
+    /// On a phone hotspot, cellular or a Low Data Mode network: episode downloads wait for Wi-Fi.
+    @Published private(set) var meteredNetwork = false
 
     /// The last library from the server, beside the Episodes folder.
     static let cacheFile: URL = Store.folder.deletingLastPathComponent().appendingPathComponent("library.json")
@@ -75,6 +82,7 @@ final class Store: ObservableObject {
         settings = lib.settings
         macPaused = (lib.network?.ok == false) ? lib.network?.reason : nil
         for p in pending { applyLocally(p) }  // changes the server hasn't heard about yet
+        syncQueue()
     }
 
     /// Notice losing and regaining the network: go offline at once instead of waiting for
@@ -82,33 +90,155 @@ final class Store: ObservableObject {
     private func startMonitor() {
         monitor.pathUpdateHandler = { [weak self] path in
             let up = path.status == .satisfied
-            Task { @MainActor in
-                guard let self else { return }
-                let wasDown = !self.networkUp
-                self.networkUp = up
-                if !up {
-                    self.offline = true
-                } else if wasDown || self.offline {
-                    await self.refresh()
-                }
-            }
+            let metered = up && Store.isMetered(path)
+            Task { @MainActor in await self?.networkChanged(up: up, metered: metered) }
         }
         monitor.start(queue: DispatchQueue(label: "com.zmarra.monolisten.network"))
+    }
+
+    private func networkChanged(up: Bool, metered: Bool) async {
+        let wasDown = !networkUp
+        let wasMetered = meteredNetwork
+        networkUp = up
+        meteredNetwork = metered
+        if metered && !wasMetered {
+            // Stop anything already downloading; it starts again on Wi-Fi.
+            Downloader.shared.cancelAll()
+            fallbacks.keys.forEach(cancelFallback)
+            progress = [:]
+        } else if up && wasMetered && !metered {
+            syncDownloads()
+        }
+        if !up {
+            offline = true
+        } else if wasDown || offline {
+            await refresh()
+        }
+    }
+
+    /// A phone hotspot, cellular, or a network with Low Data Mode on. macOS and iOS mark an
+    /// iPhone/iPad Personal Hotspot as expensive; as a backup, iPhone hotspots hand out
+    /// addresses in 172.20.10.0/28, so an address there on the interface in use counts too.
+    nonisolated static func isMetered(_ path: NWPath) -> Bool {
+        if path.isExpensive || path.isConstrained || path.usesInterfaceType(.cellular) { return true }
+        guard let name = path.availableInterfaces.first(where: { path.usesInterfaceType($0.type) })?.name
+        else { return false }
+        return ipv4Addresses(of: name).contains { $0 & 0xFFFF_FFF0 == 0xAC14_0A00 }  // 172.20.10.0/28
+    }
+
+    /// IPv4 addresses (host byte order) of one network interface, e.g. "en0".
+    nonisolated private static func ipv4Addresses(of interface: String) -> [UInt32] {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let first = head else { return [] }
+        defer { freeifaddrs(head) }
+        var found: [UInt32] = []
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            let ifa = ptr.pointee
+            guard let addr = ifa.ifa_addr, addr.pointee.sa_family == UInt8(AF_INET),
+                  String(cString: ifa.ifa_name) == interface else { continue }
+            let v4 = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
+            found.append(UInt32(bigEndian: v4))
+        }
+        return found
     }
 
     var allEpisodes: [(show: Show, episode: Episode)] {
         shows.flatMap { s in s.episodes.map { (s, $0) } }
     }
 
-    /// Ready to listen: processed on the Mac and not yet played (offline: only what's downloaded).
-    var upNext: [(show: Show, episode: Episode)] {
-        allEpisodes.filter { $0.episode.status == "done" && !$0.episode.played && ($0.episode.phone_wanted ?? true)
-                             && (!offline || local.contains($0.episode.id)) }
+    /// A copy on this phone that stays although the server isn't offering the episode right now:
+    /// it's being cut again for someone else, or its audio has been cleaned up there.
+    func isKeptCopy(_ ep: Episode) -> Bool { local.contains(ep.id) && (ep.phone_keep ?? false) }
+
+    /// Cut, wanted on the phone (or already kept on it) and not yet played, newest first.
+    private var ready: [(show: Show, episode: Episode)] {
+        allEpisodes.filter { !$0.episode.played
+            && (($0.episode.status == "done" && ($0.episode.phone_wanted ?? true)) || isKeptCopy($0.episode)) }
             .sorted { ($0.episode.processed_at ?? "") > ($1.episode.processed_at ?? "") }
+    }
+
+    /// Ready to listen, in your queue order (offline: only what's downloaded).
+    var upNext: [(show: Show, episode: Episode)] {
+        let rank = Dictionary(queueOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        return ready.filter { !offline || local.contains($0.episode.id) }
+            .sorted { (rank[$0.episode.id] ?? -1) < (rank[$1.episode.id] ?? -1) }
     }
 
     var inProgress: [(show: Show, episode: Episode)] {
         allEpisodes.filter { ["new", "processing", "cancelling", "failed", "budget"].contains($0.episode.status) }
+    }
+
+    // MARK: Up Next queue (kept on this device)
+
+    /// New episodes join the queue at the top (default) or the bottom.
+    static var newEpisodesOnTop: Bool { UserDefaults.standard.object(forKey: "newEpisodesOnTop") as? Bool ?? true }
+
+    /// Add newly ready episodes to the queue and drop ones that are played or gone.
+    private func syncQueue() {
+        guard !shows.isEmpty else { return }
+        let items = ready.map(\.episode.id)
+        let ids = Set(items)
+        var order = queueOrder.filter { ids.contains($0) }
+        let known = Set(order)
+        let added = items.filter { !known.contains($0) }   // newest first
+        order = Store.newEpisodesOnTop ? added + order : order + added.reversed()
+        setQueue(order)
+    }
+
+    private func setQueue(_ order: [Int]) {
+        guard order != queueOrder else { return }
+        queueOrder = order
+        UserDefaults.standard.set(order, forKey: "upNextOrder")
+    }
+
+    /// Drag to reorder: offsets are positions in `upNext` as shown.
+    func moveQueue(from source: IndexSet, to destination: Int) {
+        var shown = upNext.map(\.episode.id)
+        shown.move(fromOffsets: source, toOffset: destination)
+        // Put the shown episodes back into the slots they held, so hidden ones keep their place.
+        let shownSet = Set(shown)
+        var next = shown.makeIterator()
+        setQueue(queueOrder.map { shownSet.contains($0) ? (next.next() ?? $0) : $0 })
+    }
+
+    func moveToTop(_ id: Int) {
+        guard queueOrder.contains(id) else { return }
+        setQueue([id] + queueOrder.filter { $0 != id })
+    }
+
+    /// Right after what's playing now (or at the top if nothing in the queue is playing).
+    func playNext(_ id: Int) {
+        guard queueOrder.contains(id), id != Player.shared.current?.id else { return }
+        var order = queueOrder.filter { $0 != id }
+        let at = Player.shared.current.flatMap { order.firstIndex(of: $0.id) }.map { $0 + 1 } ?? 0
+        order.insert(id, at: at)
+        setQueue(order)
+    }
+
+    /// Put the whole queue in date order. Episodes that arrive later still join at the top
+    /// or bottom, as set in Settings.
+    func sortQueue(newestFirst: Bool) {
+        let newest = ready.map(\.episode.id)
+        setQueue(newestFirst ? newest : newest.reversed())
+    }
+
+    /// Play Last.
+    func moveToBottom(_ id: Int) {
+        guard queueOrder.contains(id) else { return }
+        setQueue(queueOrder.filter { $0 != id } + [id])
+    }
+
+    /// The downloaded episode that follows `id` in the queue, or the first one.
+    func next(after id: Int) -> Episode? {
+        let items = upNext.map(\.episode).filter { local.contains($0.id) }
+        if let i = items.firstIndex(where: { $0.id == id }), i + 1 < items.count { return items[i + 1] }
+        return items.first { $0.id != id }
+    }
+
+    /// Episodes downloading to this phone, or waiting to.
+    var downloading: [(show: Show, episode: Episode)] {
+        let waiting = meteredNetwork ? Set(upNext.map(\.episode.id)).subtracting(local) : []
+        return allEpisodes.filter { progress[$0.episode.id] != nil || waiting.contains($0.episode.id) }
     }
 
     func show(of episode: Episode) -> Show? {
@@ -169,6 +299,8 @@ final class Store: ObservableObject {
         for id in local { try? FileManager.default.removeItem(at: Store.file(for: id)) }
         try? FileManager.default.removeItem(at: Store.cacheFile)
         UserDefaults.standard.removeObject(forKey: "pendingActions")
+        UserDefaults.standard.removeObject(forKey: "upNextOrder")
+        queueOrder = []
         pending = []
         shows = []
         settings = nil
@@ -236,16 +368,18 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Download everything new, and delete files once the Mac has removed the episode
-    /// (which follows each show's "Keep downloads" setting).
+    /// Download everything new, and delete files the server says this phone is done with:
+    /// played, expired or removed by you, following each show's "Keep downloads" settings.
     func syncDownloads() {
-        // Keep what the Mac says belongs on the phone (each show's Keep downloads settings).
-        let keepSet = Set(allEpisodes.filter { $0.episode.phone_wanted ?? ($0.episode.status == "done") }
-            .map(\.episode.id))
+        let keepSet = Set(allEpisodes.map(\.episode)
+            .filter { $0.phone_keep ?? $0.phone_wanted ?? ($0.status == "done") }
+            .map(\.id))
         for id in local where !keepSet.contains(id) && Player.shared.current?.id != id {
             try? FileManager.default.removeItem(at: Store.file(for: id))
             local.remove(id)
         }
+        // Never download episodes on a hotspot or cellular: they wait for regular Wi-Fi.
+        guard !meteredNetwork else { return }
         let wanted = Dictionary(uniqueKeysWithValues: upNext.map { ($0.episode.id, $0.episode) })
         for (id, ep) in wanted where !local.contains(id) && progress[id] == nil {
             if let url = ep.mediaURL {
@@ -268,10 +402,20 @@ final class Store: ObservableObject {
         progress[id] = nil
     }
 
-    private var retried: Set<Int> = []
+    func downloadProgress(id: Int, _ p: Double) {
+        guard progress[id] != nil else { return }  // cancelled: a late update must not bring it back
+        progress[id] = p
+    }
 
-    /// Background downloads can fail (or never start, e.g. in the simulator).
-    /// Fall back once to a normal download while the app is open.
+    private var retried: Set<Int> = []
+    private var fallbacks: [Int: Task<Void, Never>] = [:]
+
+    private func cancelFallback(_ id: Int) {
+        guard let task = fallbacks.removeValue(forKey: id) else { return }
+        task.cancel()
+        retried.remove(id)
+    }
+
     /// "New episode ready" notification, only when the app isn't open in front of you.
     private func notifyReady(_ id: Int) {
         guard UIApplication.shared.applicationState != .active,
@@ -284,23 +428,29 @@ final class Store: ObservableObject {
             UNNotificationRequest(identifier: "ready-\(id)", content: content, trigger: nil))
     }
 
+    /// Background downloads can fail (or never start, e.g. in the simulator).
+    /// Fall back once to a normal download while the app is open.
     func downloadFailed(id: Int) {
-        guard !retried.contains(id),
+        guard !meteredNetwork, !retried.contains(id),
               let url = upNext.first(where: { $0.episode.id == id })?.episode.mediaURL else {
             progress[id] = nil
             return
         }
         retried.insert(id)
         progress[id] = 0
-        Task {
+        fallbacks[id] = Task {
             do {
                 let cfg = URLSessionConfiguration.default
                 cfg.allowsExpensiveNetworkAccess = false
                 cfg.allowsConstrainedNetworkAccess = false
                 let (tmp, resp) = try await URLSession(configuration: cfg).download(from: url)
                 try API.check(resp, Data())
+                guard !Task.isCancelled else { return }
+                fallbacks[id] = nil
                 downloadFinished(id: id, tempFile: tmp)
             } catch {
+                guard !Task.isCancelled else { return }  // moved onto a hotspot, or you cancelled it
+                fallbacks[id] = nil
                 progress[id] = nil
                 self.error = "Download failed: \(error.localizedDescription)"
             }
@@ -326,6 +476,7 @@ final class Store: ObservableObject {
     /// Stop an episode that's being cut on the Mac or downloaded to this phone.
     func cancel(_ ep: Episode) async {
         Downloader.shared.cancel(id: ep.id)
+        cancelFallback(ep.id)
         progress[ep.id] = nil
         try? await API.episode(ep.id, "cancel")
         await refresh()
@@ -366,6 +517,10 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
         }
     }
 
+    func cancelAll() {
+        session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+    }
+
     func start(_ url: URL, id: Int) {
         let task = session.downloadTask(with: url)
         task.taskDescription = String(id)
@@ -388,7 +543,7 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = Int(downloadTask.taskDescription ?? ""), totalBytesExpectedToWrite > 0 else { return }
         let p = Double(totalBytesWritten) / Double(totalBytesExpectedToWrite)
-        Task { @MainActor in Store.shared.progress[id] = p }
+        Task { @MainActor in Store.shared.downloadProgress(id: id, p) }
     }
 
     func urlSession(_ s: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
